@@ -31,7 +31,7 @@ export const GET: RequestHandler = async ({ params, url }) => {
 				player_id,
 				players (
 					id,
-					display_name
+					player_name
 				)
 			`)
 			.eq('game_id', game.id)
@@ -73,7 +73,7 @@ export const GET: RequestHandler = async ({ params, url }) => {
 			answers: votableAnswers.map(answer => ({
 				id: answer.id,
 				answerText: answer.answer_text,
-				playerName: answer.players.display_name
+				playerName: answer.players.player_name
 			})),
 			hasVoted
 		});
