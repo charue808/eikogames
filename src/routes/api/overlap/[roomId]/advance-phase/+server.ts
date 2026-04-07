@@ -33,24 +33,22 @@ export const POST: RequestHandler = async ({ params }) => {
 			return json({ error: 'Round not found' }, { status: 404 });
 		}
 
-		// Calculate time elapsed
-		const phaseStartTime = new Date(gameRound.phase_started_at).getTime();
-		const now = Date.now();
-		const elapsed = Math.floor((now - phaseStartTime) / 1000);
-		const timeLimit = gameRound.phase === 'answering' ? 60 : 30;
-
-		// Check if time is up
-		if (elapsed < timeLimit) {
-			return json({
-				error: 'Phase time not elapsed yet',
-				timeRemaining: timeLimit - elapsed
-			}, { status: 400 });
-		}
-
 		let nextPhase: string;
-		let shouldAdvance = true;
 
 		if (gameRound.phase === 'answering') {
+			// Get player count
+			const { data: players, error: playersError } = await supabase
+				.from('players')
+				.select('id')
+				.eq('game_id', game.id);
+
+			if (playersError) {
+				console.error('Error fetching players:', playersError);
+				return json({ error: 'Failed to check players' }, { status: 500 });
+			}
+
+			const playerCount = players?.length || 0;
+
 			// Check how many answers were submitted
 			const { data: answers, error: answersError } = await supabase
 				.from('answers')
@@ -65,7 +63,16 @@ export const POST: RequestHandler = async ({ params }) => {
 
 			const answerCount = answers?.length || 0;
 
-			// Single-player mode: skip voting if only 0 or 1 answer
+			// Check if all players have submitted
+			if (answerCount < playerCount) {
+				return json({
+					error: 'Not all players have submitted answers yet',
+					submitted: answerCount,
+					total: playerCount
+				}, { status: 400 });
+			}
+
+			// Skip voting if only 0 or 1 answer
 			if (answerCount <= 1) {
 				nextPhase = 'results';
 				console.log('Single-player mode: skipping voting phase');
@@ -73,6 +80,42 @@ export const POST: RequestHandler = async ({ params }) => {
 				nextPhase = 'voting';
 			}
 		} else if (gameRound.phase === 'voting') {
+			// Get player count
+			const { data: players, error: playersError } = await supabase
+				.from('players')
+				.select('id')
+				.eq('game_id', game.id);
+
+			if (playersError) {
+				console.error('Error fetching players:', playersError);
+				return json({ error: 'Failed to check players' }, { status: 500 });
+			}
+
+			const playerCount = players?.length || 0;
+
+			// Check how many votes were submitted
+			const { data: votes, error: votesError } = await supabase
+				.from('votes')
+				.select('id')
+				.eq('game_id', game.id)
+				.eq('round_number', game.current_round);
+
+			if (votesError) {
+				console.error('Error fetching votes:', votesError);
+				return json({ error: 'Failed to check votes' }, { status: 500 });
+			}
+
+			const voteCount = votes?.length || 0;
+
+			// Check if all players have voted
+			if (voteCount < playerCount) {
+				return json({
+					error: 'Not all players have voted yet',
+					voted: voteCount,
+					total: playerCount
+				}, { status: 400 });
+			}
+
 			nextPhase = 'results';
 		} else {
 			// Already in results phase, cannot advance further

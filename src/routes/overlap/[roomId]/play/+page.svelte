@@ -76,8 +76,14 @@
 						currentPrompt = newPrompt;
 						console.log('Player current prompt:', currentPrompt);
 
-						// Auto-advance phase when timer reaches 0
-						if (currentPrompt.timeRemaining === 0 && currentPrompt.phase !== 'results') {
+						// Auto-advance when all players have completed their action
+						if (currentPrompt.phase === 'answering' && hasSubmitted && currentPrompt.submittedCount === playerCount && playerCount > 0) {
+							console.log('[Player] All players submitted, advancing phase...');
+							await checkPhaseTransition();
+						} else if (currentPrompt.phase === 'voting' && hasVoted) {
+							console.log('[Player] Checking if voting is complete...');
+							// We don't know the vote count from the player side, so just try to advance
+							// The server will reject if not all votes are in
 							await checkPhaseTransition();
 						}
 					} else {

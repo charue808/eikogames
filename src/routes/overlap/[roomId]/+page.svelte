@@ -10,9 +10,6 @@
 	let origin = $state('');
 	let gameState = $state<any>(null);
 	let currentPrompt = $state<any>(null);
-	let autoStartTimeout: ReturnType<typeof setTimeout>;
-	let lobbyCountdown = $state(60);
-	let countdownInterval: ReturnType<typeof setInterval>;
 	let votingAnswers = $state<any[]>([]);
 
 	onMount(() => {
@@ -23,8 +20,6 @@
 
 		return () => {
 			clearInterval(pollInterval);
-			if (countdownInterval) clearInterval(countdownInterval);
-			if (autoStartTimeout) clearTimeout(autoStartTimeout);
 		};
 	});
 
@@ -57,11 +52,6 @@
 			if (stateResponse.ok) {
 				gameState = await stateResponse.json();
 
-				// Start countdown when in lobby
-				if (gameState.status === 'lobby' && !countdownInterval) {
-					startLobbyCountdown();
-				}
-
 				// If game is playing, fetch current prompt
 				if (gameState.status === 'playing') {
 					const promptResponse = await fetch(`/api/overlap/${roomCode}/current-prompt`);
@@ -73,11 +63,20 @@
 							await fetchVotingAnswers();
 						}
 
-						currentPrompt = newPrompt;
-						console.log('Current prompt:', currentPrompt);
+						// Also fetch answers if we're in voting phase but don't have answers yet
+						if (newPrompt.phase === 'voting' && votingAnswers.length === 0) {
+							await fetchVotingAnswers();
+						}
 
-						// Auto-advance phase when timer reaches 0
-						if (currentPrompt.timeRemaining === 0 && currentPrompt.phase !== 'results') {
+						currentPrompt = newPrompt;
+						console.log('[TV] Current prompt:', currentPrompt);
+
+						// Auto-advance when all players have submitted in answering phase
+						if (currentPrompt.phase === 'answering' && currentPrompt.submittedCount === players.length) {
+							await checkPhaseTransition();
+						}
+						// Auto-advance phase when timer reaches 0 for other phases
+						else if (currentPrompt.timeRemaining === 0 && currentPrompt.phase !== 'results') {
 							await checkPhaseTransition();
 						}
 					} else {
@@ -88,31 +87,6 @@
 		} catch(error) {
 			console.error('Error fetching game data:', error);
 		}
-	}
-
-	function startLobbyCountdown() {
-		if (!gameState || !gameState.createdAt) {
-			console.error('No game state or createdAt timestamp');
-			return;
-		}
-
-		// Calculate initial countdown based on game creation time
-		const createdAt = new Date(gameState.createdAt).getTime();
-		const updateCountdown = () => {
-			const now = Date.now();
-			const elapsed = Math.floor((now - createdAt) / 1000);
-			lobbyCountdown = Math.max(0, 60 - elapsed);
-
-			// Auto-start when countdown reaches 0 and we have at least 1 player
-			if (lobbyCountdown === 0 && players.length >= 1 && gameState.status === 'lobby') {
-				console.log('Countdown reached 0! Starting game with', players.length, 'players');
-				clearInterval(countdownInterval);
-				startGame();
-			}
-		};
-
-		updateCountdown();
-		countdownInterval = setInterval(updateCountdown, 1000);
 	}
 
 	async function startGame() {
@@ -137,20 +111,25 @@
 
 	async function fetchVotingAnswers() {
 		try {
+			console.log('[TV] Fetching voting answers...');
 			const response = await fetch(`/api/overlap/${roomCode}/answers`);
 			if (response.ok) {
 				const data = await response.json();
 				votingAnswers = data.answers;
+				console.log('[TV] Fetched voting answers:', data);
+				console.log('[TV] Number of answers:', votingAnswers.length);
 			} else {
-				console.error('Failed to fetch voting answers:', await response.text());
+				console.error('[TV] Failed to fetch voting answers:', await response.text());
 			}
 		} catch (error) {
-			console.error('Error fetching voting answers:', error);
+			console.error('[TV] Error fetching voting answers:', error);
 		}
 	}
 
 	async function checkPhaseTransition() {
 		if (!currentPrompt || currentPrompt.timeRemaining > 0) return;
+
+		console.log('[TV] Attempting to advance phase from:', currentPrompt.phase);
 
 		try {
 			const response = await fetch(`/api/overlap/${roomCode}/advance-phase`, {
@@ -158,13 +137,14 @@
 			});
 
 			if (response.ok) {
-				console.log('Phase advanced successfully');
+				const data = await response.json();
+				console.log('[TV] Phase advanced successfully from', data.previousPhase, 'to', data.newPhase);
 			} else {
 				const data = await response.json();
-				console.log('Phase advance response:', data);
+				console.log('[TV] Phase advance response:', data);
 			}
 		} catch (error) {
-			console.error('Error advancing phase:', error);
+			console.error('[TV] Error advancing phase:', error);
 		}
 	}
 
@@ -194,10 +174,11 @@
 					</div>
 					<p class="join-url">or visit: {origin}/overlap/{roomCode}/join</p>
 
-					<div class="countdown-timer" class:warning={lobbyCountdown <= 10}>
-						<div class="countdown-label">Game starts in:</div>
-						<div class="countdown-value">{lobbyCountdown}s</div>
-					</div>
+					{#if players.length >= 1}
+						<button class="start-game-button" onclick={startGame}>
+							Start Game
+						</button>
+					{/if}
 				</div>
 
 				<div class="players-section">
@@ -222,7 +203,7 @@
 
 			{#if players.length >= 1}
 				<div class="ready-banner">
-					{players.length}/4 players joined - {lobbyCountdown > 0 ? 'Game starting soon...' : 'Starting now!'}
+					{players.length}/4 players joined - Ready to start!
 				</div>
 			{:else}
 				<div class="waiting-banner">
@@ -469,37 +450,30 @@
 		font-style: italic;
 	}
 	
-	.countdown-timer {
+	.start-game-button {
 		margin-top: 2rem;
-		text-align: center;
-		background: rgba(255, 107, 107, 0.15);
-		padding: 1.5rem;
-		border-radius: 20px;
-		border: 2px solid rgba(255, 107, 107, 0.3);
-	}
-
-	.countdown-timer.warning {
-		background: rgba(198, 40, 40, 0.15);
-		border-color: rgba(198, 40, 40, 0.5);
-		animation: pulse 1s infinite;
-	}
-
-	.countdown-label {
-		font-size: 1.2rem;
-		color: #5d3a2e;
-		margin-bottom: 0.5rem;
-		font-weight: 600;
-	}
-
-	.countdown-value {
-		font-family: 'Righteous', cursive;
-		font-size: 3rem;
-		color: #ff6b6b;
+		background: #4caf50;
+		color: white;
+		border: none;
+		padding: 1.5rem 3rem;
+		border-radius: 50px;
+		font-size: 1.8rem;
 		font-weight: 700;
+		font-family: 'Righteous', cursive;
+		cursor: pointer;
+		box-shadow: 0 10px 30px rgba(76, 175, 80, 0.4);
+		transition: all 0.3s ease;
+		animation: pulse 2s infinite;
 	}
 
-	.countdown-timer.warning .countdown-value {
-		color: #c62828;
+	.start-game-button:hover {
+		background: #45a049;
+		transform: scale(1.05);
+		box-shadow: 0 15px 40px rgba(76, 175, 80, 0.6);
+	}
+
+	.start-game-button:active {
+		transform: scale(0.95);
 	}
 
 	.ready-banner,
