@@ -2,6 +2,7 @@
 	import { onMount } from "svelte";
 	import { page } from "$app/state";
 	import QRCode from "qrcode";
+	import { ordinal } from '$lib/overlap';
 
 	let qrCanvas = $state<HTMLCanvasElement>();
 	let players = $state<any[]>([]);
@@ -15,6 +16,14 @@
 	let isAdvancingRound = $state(false);
 	let isResetting = $state(false);
 	let winners = $derived(results?.leaderboard.filter((e: any) => e.place === 1) ?? []);
+	const PHASE_LABELS: Record<string, string> = { answering: 'Answering', voting: 'Voting', results: 'Results' };
+	let roundLabel = $derived(
+		gameState?.status === 'playing' && currentPrompt
+			? `Round ${currentPrompt.roundNumber} of ${currentPrompt.totalRounds} · ${PHASE_LABELS[currentPrompt.phase] ?? ''}`
+			: gameState?.status === 'finished'
+				? 'Final Scores'
+				: ''
+	);
 
 	onMount(() => {
 		origin = window.location.origin;
@@ -251,6 +260,9 @@
 	<div class="tv-container">
 		<div class="header">
 			<h1 class="logo">Eiko Games</h1>
+			{#if roundLabel}
+				<div class="round-pill">{roundLabel}</div>
+			{/if}
 			<div class="room-code">Room: {roomCode}</div>
 		</div>
 
@@ -287,28 +299,21 @@
 								{/if}
 							</div>
 						{/each}
-					</div>
-				</div>
-			</div>
-
-			{#if players.length >= 1}
-				<div class="ready-banner">
-					{players.length}/4 players joined - Ready to start!
-				</div>
-			{:else}
-				<div class="waiting-banner">
-					Waiting for at least 1 players to join...
-				</div>
-			{/if}
+							</div>
+							<p class="lobby-status" class:ready={players.length >= 1}>
+								{players.length === 0
+									? 'Waiting for players to join...'
+									: players.length < 4
+										? 'Press Start Game when everyone is in'
+										: 'Room full - press Start Game!'}
+							</p>
+						</div>
+						</div>
 
 		{:else if gameState?.status === 'playing' && currentPrompt}
 			{#if currentPrompt.phase === 'answering'}
 				<!-- ANSWERING PHASE VIEW -->
 				<div class="game-content">
-					<div class="round-info">
-						<div class="round-number">Round {currentPrompt.roundNumber} of {currentPrompt.totalRounds}</div>
-					</div>
-
 					<div class="prompt-container">
 						<h2 class="instruction">What belongs in both?</h2>
 
@@ -331,9 +336,10 @@
 						<h3>Submissions: {currentPrompt.submittedCount}/{players.length}</h3>
 						<div class="player-status-grid">
 							{#each players as player}
-								<div class="player-status">
+								{@const done = currentPrompt.submittedPlayerIds?.includes(player.id)}
+								<div class="player-status" class:done>
 									<div class="player-avatar-small">
-										{player.player_name.charAt(0).toUpperCase()}
+										{done ? '✓' : player.player_name.charAt(0).toUpperCase()}
 									</div>
 									<span class="player-status-name">{player.player_name}</span>
 								</div>
@@ -344,10 +350,6 @@
 			{:else if currentPrompt.phase === 'voting'}
 				<!-- VOTING PHASE VIEW -->
 				<div class="game-content">
-					<div class="round-info">
-						<div class="round-number">Round {currentPrompt.roundNumber} of {currentPrompt.totalRounds} - Voting</div>
-					</div>
-
 					<div class="voting-container">
 						<h2 class="instruction">Vote for the best answer!</h2>
 						<div class="voting-prompt">
@@ -371,16 +373,26 @@
 							</div>
 						{/if}
 					</div>
+
+					<div class="submission-status">
+						<h3>Votes: {currentPrompt.votedCount}/{players.length}</h3>
+						<div class="player-status-grid">
+							{#each players as player}
+								{@const done = currentPrompt.votedPlayerIds?.includes(player.id)}
+								<div class="player-status" class:done>
+									<div class="player-avatar-small">
+										{done ? '✓' : player.player_name.charAt(0).toUpperCase()}
+									</div>
+									<span class="player-status-name">{player.player_name}</span>
+								</div>
+							{/each}
+						</div>
+					</div>
 				</div>
-			{:else if currentPrompt.phase === 'results'}
+				{:else if currentPrompt.phase === 'results'}
 				<!-- RESULTS PHASE VIEW -->
 				<div class="game-content">
-					<div class="round-info">
-						<div class="round-number">Round {currentPrompt.roundNumber} of {currentPrompt.totalRounds} - Results</div>
-					</div>
-
 					<div class="results-container">
-						<h2 class="instruction">Round Complete!</h2>
 						<div class="voting-prompt">
 							<div class="topic topic-1">{currentPrompt.topic1}</div>
 							<div class="overlap-icon">∩</div>
@@ -395,7 +407,7 @@
 									{#each results.answers as answer, i (answer.answerId)}
 										<div
 											class="result-card"
-											class:winner={i === 0 && answer.voteCount > 0}
+											class:winner={answer.voteCount > 0 && answer.voteCount === results.answers[0].voteCount}
 											style="animation-delay: {i * 0.4}s"
 										>
 											<div class="result-text">{answer.answerText}</div>
@@ -409,30 +421,32 @@
 									{/each}
 								</div>
 
-								<div class="leaderboard">
-									<h3>Scores</h3>
-									{#each results.leaderboard as entry (entry.playerId)}
-										<div class="leaderboard-row">
-											<span class="leaderboard-place">{entry.place}</span>
-											<span class="leaderboard-name">{entry.playerName}</span>
-											{#if entry.roundPoints > 0}
-												<span class="leaderboard-gain">+{entry.roundPoints}</span>
-											{/if}
-											<span class="leaderboard-score">{entry.score}</span>
-										</div>
-									{/each}
+								<div class="results-side">
+									<div class="leaderboard">
+										<h3>Scores</h3>
+										{#each results.leaderboard as entry (entry.playerId)}
+											<div class="leaderboard-row">
+												<span class="leaderboard-place">{ordinal(entry.place)}</span>
+												<span class="leaderboard-name">{entry.playerName}</span>
+												{#if entry.roundPoints > 0}
+													<span class="leaderboard-gain">+{entry.roundPoints}</span>
+												{/if}
+												<span class="leaderboard-score">{entry.score} {entry.score === 1 ? 'pt' : 'pts'}</span>
+											</div>
+										{/each}
+									</div>
+
+									{#if currentPrompt.roundNumber < currentPrompt.totalRounds}
+										<button class="start-game-button" onclick={nextRound} disabled={isAdvancingRound}>
+											{isAdvancingRound ? 'Starting...' : 'Next Round'}
+										</button>
+									{:else}
+										<button class="start-game-button" onclick={finishGame} disabled={isAdvancingRound}>
+											Final Scores
+										</button>
+									{/if}
 								</div>
 							</div>
-
-							{#if currentPrompt.roundNumber < currentPrompt.totalRounds}
-								<button class="start-game-button" onclick={nextRound} disabled={isAdvancingRound}>
-									{isAdvancingRound ? 'Starting...' : 'Next Round'}
-								</button>
-							{:else}
-								<button class="start-game-button" onclick={finishGame} disabled={isAdvancingRound}>
-									Final Scores
-								</button>
-							{/if}
 						{/if}
 					</div>
 				</div>
@@ -466,9 +480,9 @@
 									class:first={entry.place === 1}
 									style="animation-delay: {i * 0.3}s"
 								>
-									<span class="final-place">{entry.place}</span>
+									<span class="final-place">{ordinal(entry.place)}</span>
 									<span class="final-name">{entry.playerName}</span>
-									<span class="final-score">{entry.score}</span>
+									<span class="final-score">{entry.score} {entry.score === 1 ? 'pt' : 'pts'}</span>
 								</div>
 							{/each}
 						</div>
@@ -488,13 +502,14 @@
 		margin: 0;
 		padding: 0;
 		font-family: 'DM Sans', sans-serif;
-		background: linear-gradient(135deg, #ffecd2 0%, #fcb69f 100%);
+		background: linear-gradient(135deg, #ffecd2 0%, #fcb69f 100%) fixed;
 		min-height: 100vh;
-	}
+		}
 	
 	.tv-container {
 		min-height: 100vh;
-		padding: 3rem;
+		box-sizing: border-box;
+		padding: 2rem 3rem;
 		display: flex;
 		flex-direction: column;
 	}
@@ -503,9 +518,9 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		margin-bottom: 3rem;
+		margin-bottom: 1.5rem;
 	}
-	
+
 	.logo {
 		font-family: 'Righteous', cursive;
 		font-size: 3rem;
@@ -659,50 +674,12 @@
 		transform: scale(0.95);
 	}
 
-	.ready-banner,
-	.waiting-banner {
-		position: fixed;
-		bottom: 3rem;
-		left: 50%;
-		transform: translateX(-50%);
-		color: white;
-		padding: 1.5rem 3rem;
-		border-radius: 50px;
-		font-size: 1.5rem;
-		font-weight: 700;
-		animation: bounceIn 0.6s ease-out;
-	}
-
-	.ready-banner {
-		background: #4caf50;
-		box-shadow: 0 10px 30px rgba(76, 175, 80, 0.4);
-	}
-
-	.waiting-banner {
-		background: #ff9800;
-		box-shadow: 0 10px 30px rgba(255, 152, 0, 0.4);
-	}
-	
-	@keyframes bounceIn {
-		0% {
-			opacity: 0;
-			transform: translateX(-50%) scale(0.3);
-		}
-		50% {
-			transform: translateX(-50%) scale(1.05);
-		}
-		100% {
-			opacity: 1;
-			transform: translateX(-50%) scale(1);
-		}
-	}
-
 	/* GAME PHASE STYLES */
 	.game-content {
 		flex: 1;
 		display: flex;
 		flex-direction: column;
-		gap: 2rem;
+		gap: 1.25rem;
 		animation: fadeIn 0.6s ease-out;
 	}
 
@@ -717,17 +694,7 @@
 		}
 	}
 
-	.round-info {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		background: rgba(255, 255, 255, 0.8);
-		padding: 1.5rem 2rem;
-		border-radius: 20px;
-		backdrop-filter: blur(10px);
-	}
-
-	.round-number {
+	.round-pill {
 		font-family: 'Righteous', cursive;
 		font-size: 2rem;
 		color: #2d1810;
@@ -749,7 +716,7 @@
 		align-items: center;
 		justify-content: center;
 		background: rgba(255, 255, 255, 0.8);
-		padding: 3rem;
+		padding: 2rem;
 		border-radius: 30px;
 		backdrop-filter: blur(10px);
 	}
@@ -758,7 +725,7 @@
 		font-family: 'Righteous', cursive;
 		font-size: 2.5rem;
 		color: #2d1810;
-		margin: 0 0 3rem 0;
+		margin: 0 0 1.5rem 0;
 		text-align: center;
 	}
 
@@ -766,7 +733,7 @@
 		position: relative;
 		width: 100%;
 		max-width: 800px;
-		height: 400px;
+		height: 340px;
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -774,8 +741,9 @@
 
 	.circle {
 		position: absolute;
-		width: 350px;
-		height: 350px;
+		width: 330px;
+		height: 330px;
+		box-sizing: border-box;
 		border-radius: 50%;
 		display: flex;
 		align-items: center;
@@ -789,14 +757,17 @@
 	}
 
 	.circle-left {
-		left: 50px;
-		background: rgba(255, 107, 107, 0.85);
+		left: 110px;
+		padding-right: 6rem;
+		background: rgba(255, 107, 107, 0.8);
 		animation: slideInLeft 0.8s ease-out;
 	}
 
 	.circle-right {
-		right: 50px;
-		background: rgba(76, 175, 255, 0.85);
+		right: 110px;
+		padding-left: 6rem;
+		background: rgba(76, 175, 255, 0.75);
+		mix-blend-mode: multiply;
 		animation: slideInRight 0.8s ease-out;
 	}
 
@@ -807,7 +778,7 @@
 		}
 		to {
 			opacity: 1;
-			left: 50px;
+			left: 110px;
 		}
 	}
 
@@ -818,7 +789,7 @@
 		}
 		to {
 			opacity: 1;
-			right: 50px;
+			right: 110px;
 		}
 	}
 
@@ -849,7 +820,7 @@
 
 	.submission-status {
 		background: rgba(255, 255, 255, 0.8);
-		padding: 2rem;
+		padding: 1.25rem 2rem;
 		border-radius: 20px;
 		backdrop-filter: blur(10px);
 		text-align: center;
@@ -859,7 +830,7 @@
 		font-family: 'Righteous', cursive;
 		font-size: 1.8rem;
 		color: #2d1810;
-		margin: 0 0 1.5rem 0;
+		margin: 0 0 1rem 0;
 	}
 
 	.player-status-grid {
@@ -890,6 +861,19 @@
 		font-family: 'Righteous', cursive;
 	}
 
+	.player-status {
+		opacity: 0.55;
+		transition: opacity 0.3s ease;
+	}
+
+	.player-status.done {
+		opacity: 1;
+	}
+
+	.player-status.done .player-avatar-small {
+		background: #4caf50;
+	}
+
 	.player-status-name {
 		font-size: 1rem;
 		color: #5d3a2e;
@@ -913,7 +897,7 @@
 		display: flex;
 		align-items: center;
 		gap: 2rem;
-		margin-bottom: 3rem;
+		margin-bottom: 2rem;
 	}
 
 	.topic {
@@ -939,17 +923,20 @@
 
 	.tv-answers-grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
-		gap: 2rem;
+		grid-template-columns: repeat(2, 1fr);
+		gap: 1.25rem;
 		width: 100%;
-		max-width: 1200px;
+		max-width: 1100px;
 	}
 
 	.tv-answer-card {
+		display: flex;
+		align-items: center;
+		justify-content: center;
 		background: white;
 		border: 3px solid rgba(45, 24, 16, 0.1);
 		border-radius: 20px;
-		padding: 2rem;
+		padding: 1.25rem 1.5rem;
 		transition: all 0.3s ease;
 		animation: slideIn 0.4s ease-out;
 	}
@@ -958,8 +945,6 @@
 		font-size: 1.8rem;
 		font-weight: 700;
 		color: #2d1810;
-		margin-bottom: 1rem;
-		min-height: 60px;
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -991,7 +976,7 @@
 		align-items: center;
 		justify-content: center;
 		background: rgba(255, 255, 255, 0.8);
-		padding: 3rem;
+		padding: 2rem;
 		border-radius: 30px;
 		backdrop-filter: blur(10px);
 		text-align: center;
@@ -1001,6 +986,17 @@
 		font-size: 1.5rem;
 		color: #5d3a2e;
 		font-style: italic;
+	}
+
+	.lobby-status {
+		margin: 2rem 0 0 0;
+		font-size: 1.4rem;
+		font-weight: 700;
+		color: #e68a00;
+	}
+
+	.lobby-status.ready {
+		color: #2e7d32;
 	}
 
 	/* GAME OVER STYLES */
@@ -1073,7 +1069,7 @@
 
 	.final-place {
 		font-family: 'Righteous', cursive;
-		width: 2rem;
+		width: 3rem;
 	}
 
 	.final-name {
@@ -1105,7 +1101,7 @@
 		background: white;
 		border: 3px solid rgba(45, 24, 16, 0.1);
 		border-radius: 20px;
-		padding: 1.5rem 2rem;
+		padding: 1rem 1.75rem;
 		opacity: 0;
 		animation: slideIn 0.4s ease-out forwards;
 	}
@@ -1116,7 +1112,7 @@
 	}
 
 	.result-text {
-		font-size: 1.8rem;
+		font-size: 1.5rem;
 		font-weight: 700;
 		color: #2d1810;
 	}
@@ -1124,8 +1120,8 @@
 	.result-meta {
 		display: flex;
 		justify-content: space-between;
-		margin-top: 0.75rem;
-		font-size: 1.2rem;
+		margin-top: 0.4rem;
+		font-size: 1.15rem;
 	}
 
 	.result-author {
@@ -1137,11 +1133,22 @@
 		color: #ff6b6b;
 	}
 
+	.results-side {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		align-self: start;
+	}
+
+	.results-side .start-game-button {
+		margin-top: 1.5rem;
+	}
+
 	.leaderboard {
 		background: white;
 		border-radius: 20px;
 		padding: 1.5rem 2rem;
-		align-self: start;
+		align-self: stretch;
 	}
 
 	.leaderboard h3 {
@@ -1163,7 +1170,7 @@
 
 	.leaderboard-place {
 		font-family: 'Righteous', cursive;
-		width: 1.5rem;
+		width: 2.5rem;
 	}
 
 	.leaderboard-name {

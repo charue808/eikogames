@@ -56,7 +56,7 @@
 		margin: 0;
 		padding: 0;
 		font-family: 'DM Sans', sans-serif;
-		background: linear-gradient(135deg, #ffecd2 0%, #fcb69f 100%);
+		background: linear-gradient(135deg, #ffecd2 0%, #fcb69f 100%) fixed;
 		min-height: 100vh;
 	}
 	

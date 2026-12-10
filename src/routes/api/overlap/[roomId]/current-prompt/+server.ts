@@ -46,7 +46,7 @@ export const GET: RequestHandler = async ({ params }) => {
 		// Get submitted answers count
 		const { data: answers, error: answersError } = await supabase
 			.from('answers')
-			.select('id')
+			.select('player_id')
 			.eq('game_id', game.id)
 			.eq('round_number', game.current_round);
 
@@ -56,10 +56,10 @@ export const GET: RequestHandler = async ({ params }) => {
 
 		const submittedCount = answers?.length || 0;
 
-		// Get submitted votes count
-		const { count: votedCount, error: votesError } = await supabase
+		// Who has voted (IDs only - not who they voted for)
+		const { data: votes, error: votesError } = await supabase
 			.from('votes')
-			.select('id', { count: 'exact', head: true })
+			.select('voter_id')
 			.eq('game_id', game.id)
 			.eq('round_number', game.current_round);
 
@@ -75,7 +75,9 @@ export const GET: RequestHandler = async ({ params }) => {
 			totalRounds: OVERLAP_TOTAL_ROUNDS,
 			phase: gameRound.phase,
 			submittedCount,
-			votedCount: votedCount || 0
+			votedCount: votes?.length || 0,
+			submittedPlayerIds: (answers ?? []).map((a) => a.player_id),
+			votedPlayerIds: (votes ?? []).map((v) => v.voter_id)
 		});
 	} catch (error) {
 		console.error('Unexpected error:', error);

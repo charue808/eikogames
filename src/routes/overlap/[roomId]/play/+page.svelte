@@ -2,6 +2,7 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { ordinal } from '$lib/overlap';
 
 	let roomCode = page.params.roomId;
 	let playerId = '';
@@ -129,6 +130,7 @@
 
 			if (response.ok) {
 				hasSubmitted = true;
+				pollGameState();
 			} else {
 				const error = await response.json();
 				submitError = error.error || 'Failed to submit answer';
@@ -184,6 +186,7 @@
 
 			if (response.ok) {
 				hasVoted = true;
+				pollGameState();
 			} else {
 				const error = await response.json();
 				voteError = error.error || 'Failed to submit vote';
@@ -358,6 +361,7 @@
 								{#if voteError}
 									<p class="error">{voteError}</p>
 								{/if}
+								<p class="hint">Your own answer isn't shown.</p>
 							</div>
 						{:else}
 							<div class="voted-state">
@@ -388,7 +392,7 @@
 
 							{#if myStanding}
 								<p class="my-standing">
-									You're in place {myStanding.place} with {myStanding.score}
+									You're in {ordinal(myStanding.place)} place with {myStanding.score}
 									{myStanding.score === 1 ? 'point' : 'points'}
 								</p>
 							{/if}
@@ -405,7 +409,6 @@
 								{/each}
 							</div>
 
-							<p class="hint">Look at the TV for the scoreboard</p>
 							<p class="hint">
 								{currentPrompt.roundNumber < currentPrompt.totalRounds
 									? 'Waiting for the host to start the next round...'
@@ -430,7 +433,7 @@
 										? winners.length > 1 ? 'You tied for the win!' : 'You won!'
 										: 'You finished'}
 								</p>
-								<p class="final-place-big">#{myStanding.place}</p>
+								<p class="final-place-big">{ordinal(myStanding.place)}</p>
 								<p class="my-result-votes">
 									{myStanding.score} {myStanding.score === 1 ? 'point' : 'points'}
 								</p>
@@ -440,7 +443,7 @@
 						<div class="results-list">
 							{#each results.leaderboard as entry (entry.playerId)}
 								<div class="results-row" class:mine={entry.playerId === playerId}>
-									<div class="results-row-text">{entry.place}. {entry.playerName}</div>
+									<div class="results-row-text">{ordinal(entry.place)} &nbsp;{entry.playerName}</div>
 									<div class="results-row-votes">{entry.score}</div>
 								</div>
 							{/each}
@@ -459,22 +462,24 @@
 		margin: 0;
 		padding: 0;
 		font-family: 'DM Sans', sans-serif;
-		background: linear-gradient(135deg, #ffecd2 0%, #fcb69f 100%);
+		background: linear-gradient(135deg, #ffecd2 0%, #fcb69f 100%) fixed;
 		min-height: 100vh;
-	}
+		}
 	
 	.container {
 		min-height: 100vh;
+		box-sizing: border-box;
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		padding: 1rem;
+		padding: 0.75rem;
 	}
 	
 	.phone-controller {
 		background: rgba(255, 255, 255, 0.9);
 		border-radius: 30px;
-		padding: 2rem;
+		padding: 1.25rem 1.5rem 1.5rem;
+		box-sizing: border-box;
 		max-width: 500px;
 		width: 100%;
 		min-height: 70vh;
@@ -488,8 +493,8 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		margin-bottom: 2rem;
-		padding-bottom: 1.5rem;
+		margin-bottom: 1rem;
+		padding-bottom: 1rem;
 		border-bottom: 2px solid rgba(45, 24, 16, 0.1);
 	}
 	
@@ -522,8 +527,7 @@
 		font-family: 'Righteous', cursive;
 	}
 	
-	.waiting-state,
-	.playing-state {
+	.waiting-state {
 		flex: 1;
 		display: flex;
 		flex-direction: column;
@@ -563,9 +567,9 @@
 	
 	.hint {
 		margin-top: 1rem;
-		font-style: italic;
-		color: #999;
+		color: #7a5a4e;
 		font-size: 1rem;
+		text-align: center;
 	}
 
 	/* ANSWERING PHASE STYLES */
@@ -573,7 +577,7 @@
 		flex: 1;
 		display: flex;
 		flex-direction: column;
-		gap: 1.5rem;
+		gap: 1rem;
 		animation: fadeIn 0.5s ease-out;
 	}
 
@@ -599,31 +603,36 @@
 
 	.prompt-display {
 		text-align: center;
-		padding: 1rem 0;
+	}
+
+	.prompt-display h2 {
+		margin: 0;
 	}
 
 	.instruction {
 		font-size: 1.2rem;
 		color: #5d3a2e;
-		margin: 0.5rem 0 1.5rem 0;
+		margin: 0.25rem 0 0.75rem 0;
 		font-weight: 500;
 	}
 
 	.topics {
 		display: flex;
-		flex-direction: column;
-		gap: 1rem;
-		align-items: center;
+		gap: 0.5rem;
+		align-items: stretch;
 	}
 
 	.topic {
+		flex: 1;
+		display: flex;
+		align-items: center;
+		justify-content: center;
 		background: rgba(255, 107, 107, 0.15);
-		padding: 1rem 1.5rem;
+		padding: 0.6rem 0.75rem;
 		border-radius: 15px;
-		font-size: 1.1rem;
+		font-size: 0.95rem;
 		font-weight: 600;
 		color: #2d1810;
-		width: 100%;
 		text-align: center;
 	}
 
@@ -632,7 +641,8 @@
 	}
 
 	.overlap-icon {
-		font-size: 2rem;
+		align-self: center;
+		font-size: 1.4rem;
 		color: #2d1810;
 		font-weight: 700;
 	}
@@ -641,7 +651,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1rem;
-		margin-top: auto;
+		margin-top: 0.5rem;
 	}
 
 	.answer-input {
@@ -784,7 +794,7 @@
 		flex: 1;
 		display: flex;
 		flex-direction: column;
-		gap: 1.5rem;
+		gap: 1rem;
 		animation: fadeIn 0.5s ease-out;
 	}
 
@@ -806,16 +816,14 @@
 	.answers-list {
 		display: flex;
 		flex-direction: column;
-		gap: 1rem;
-		overflow-y: auto;
-		max-height: 400px;
+		gap: 0.75rem;
 	}
 
 	.answer-card {
 		background: white;
 		border: 2px solid rgba(45, 24, 16, 0.1);
 		border-radius: 15px;
-		padding: 1.5rem;
+		padding: 1.1rem 1.25rem;
 		cursor: pointer;
 		transition: all 0.2s ease;
 		text-align: left;
@@ -841,7 +849,6 @@
 		font-size: 1.2rem;
 		font-weight: 600;
 		color: #2d1810;
-		margin-bottom: 0.5rem;
 	}
 
 	.no-answers {
@@ -877,7 +884,7 @@
 		flex: 1;
 		display: flex;
 		flex-direction: column;
-		gap: 1.5rem;
+		gap: 1rem;
 		animation: fadeIn 0.5s ease-out;
 	}
 	.my-result {

@@ -23,24 +23,45 @@ leaderboard → Play Again (back to the lobby with the same players).
 | Multiple rounds (no repeat prompts) | ✅ Built 2026-12-09 (3 rounds, host taps Next Round) |
 | Final leaderboard / game status `finished` / Play Again | ✅ Built 2026-12-09 |
 
-## Changes made 2026-12-09 (uncommitted)
+## Resume here (2026-12-09)
 
-- **Removed 4th-player auto-start** (`api/overlap/[roomId]/join/+server.ts`). It set the game
-  to `playing` without creating a round, so the TV and phones got "Round not found" and
-  Start Game returned 409. A full room now waits for the host.
-- **Removed hidden timers.** `checkPhaseTransition()` on the TV and phones returned early while
-  `timeRemaining > 0`, so answering took at least 60s and voting at least 30s. `current-prompt`
-  no longer returns `timeRemaining`; it now returns `submittedCount` and `votedCount`. The TV
-  and phones advance as soon as every player has answered or voted. Countdown UI removed.
-- **Anonymous voting.** The `answers` API no longer returns player names, and the TV and phones
-  no longer show "by {name}". Names should come back in the results phase.
-- **Phone lobby text** now says the host starts the game from the TV.
-- **Removed unused `typescript` import** from the join route.
-- **`vite.config.ts`:** `server.allowedHosts` allows `.trycloudflare.com` and `.ngrok-free.app`
-  so tunnels work with the dev server (Vite 6+ blocks unknown hosts).
-- Also in the working tree from earlier work: dependency updates, `engines` + `.nvmrc` (Node 24),
-  Netlify adapter only, README updates, Garden Loop game, removed `.backup` files.
-  `bun.lock` was deleted - **npm is the package manager**.
+**Committed** to `main` (not pushed): `bb6222d` deps/Node 24/tunnel hosts, `9d6b430` Garden
+Loop, `4d953df` Overlap fixes + results + rounds + game over + Play Again.
+
+**Uncommitted: two rounds of UI/UX cleanup**, waiting for a phone + TV playtest. If it looks
+good, commit as one "Overlap UI cleanup" commit. Files: `src/lib/overlap.ts`,
+`api/overlap/[roomId]/current-prompt/+server.ts`, and the four Overlap pages
+(`overlap/+page.svelte`, `[roomId]/+page.svelte`, `join/+page.svelte`, `play/+page.svelte`).
+
+What the cleanup changed:
+- **TV lobby:** removed the fixed bottom banner that overlapped the panels and Start Game;
+  status line now sits under the player grid.
+- **TV header:** shows "Round X of 3 · Answering/Voting/Results" (or "Final Scores") between
+  the logo and room code; the full-width round bar is gone.
+- **Venn diagram:** circles now actually overlap (shaded middle with the "?").
+- **Who's done:** TV avatars turn into a green ✓ when a player has answered / voted, plus a
+  "Votes: x/y" count. `current-prompt` now returns `submittedPlayerIds` and `votedPlayerIds`
+  (IDs only).
+- **Fits a 16:9 screen:** tighter spacing; voting answers in a 2x2 grid; results put Next
+  Round / Final Scores under the scoreboard. Background gradient is `fixed` on all Overlap
+  pages (no flat band at the bottom when scrolling).
+- **Scores:** `ordinal()` helper in `src/lib/overlap.ts` ("1st", "2nd"); "1 pt" / "3 pts";
+  every answer tied for most votes gets the gold border.
+- **Phone:** topics side by side; removed the 400px inner scroll on the vote list (it hid
+  answers below the first); "Your own answer isn't shown." note; darker, centred hint text;
+  phone refreshes right after answering / voting.
+- Removed the unused `.playing-state` CSS (check now has 0 warnings).
+
+**Playtest checklist:** lobby status line; ✓ avatars on TV while answering and voting;
+4 players fit on the TV results screen; phone shows all other answers when voting.
+
+**Test data in Supabase** from scripted runs (safe to delete): rooms `YK4G`, `SLZR`, `UL5M`,
+`QZEF`, `C3ZC`, `U37R`, `L6ZB`.
+
+**Screenshot workflow** (used for the UI review): Playwright's cached Chromium is at
+`~/.cache/ms-playwright/chromium_headless_shell-1194/chrome-linux/headless_shell`; with
+`playwright-core` installed outside the project, a script can drive the TV (1600x900) and a
+phone (390x844) through a scripted game against `npm run dev`.
 
 ## Next steps
 
@@ -58,17 +79,18 @@ leaderboard → Play Again (back to the lobby with the same players).
    endpoint still serves the leaderboard). TV shows winner(s) + leaderboard; phones show their
    place. **Play Again** (`POST .../play-again`) deletes the game's votes/answers/rounds,
    resets scores to 0 and returns the same room to the lobby - players don't rejoin.
-4. **Cleanup:** remove debug logging (`answers` logs every answer as JSON), regenerate Supabase
+4. **UI cleanup** - done, uncommitted (see "Resume here").
+5. **Code cleanup:** remove debug logging (`answers` logs every answer as JSON), regenerate Supabase
    types to clear `npm run check` errors (joined rows are typed as arrays), update
    `OVERLAP_GAME_DESIGN.md`.
-5. **Later:** reconnection handling, timeouts for players who never answer or vote, check
+6. **Later:** reconnection handling, timeouts for players who never answer or vote, check
    Supabase RLS rules (API routes use the public key).
 
 ## Known type-check issues (pre-existing)
 
-`npm run check` reports 5 errors and 1 warning in Overlap files: Supabase join typing in
-`current-prompt`, `error` typed `unknown` in the TV page, `roomCode` possibly undefined in the
-join page, and an unused `.playing-state` CSS selector in the play page. None block the build.
+`npm run check` reports 5 errors and 0 warnings in Overlap files: Supabase join typing in
+`current-prompt`, `error` typed `unknown` in the TV page, and `roomCode` possibly undefined in
+the join page. None block the build.
 
 ## Testing
 
@@ -84,5 +106,5 @@ join page, and an unused `.playing-state` CSS selector in the play page. None bl
 - **Multiple players on one computer:** not possible in one browser - the player ID is in
   shared `localStorage`. Use a second browser or a private window. (A dev-only `?slot=` option
   was discussed but not built.)
-- **Manual checks for the 2026-12-09 fixes:** a full lobby waits for Start Game; voting starts
-  ~2s after the last answer; results show ~2s after the last vote; voting shows no names.
+- **Phones only see other players' answers when voting** - with 2 players that is a single
+  answer, by design.
