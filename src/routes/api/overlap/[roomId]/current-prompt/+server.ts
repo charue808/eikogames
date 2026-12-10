@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { supabase } from '$lib/supabase';
+import { OVERLAP_TOTAL_ROUNDS } from '$lib/overlap';
 
 export const GET: RequestHandler = async ({ params }) => {
 	try {
@@ -42,13 +43,6 @@ export const GET: RequestHandler = async ({ params }) => {
 			return json({ error: 'Round not found' }, { status: 404 });
 		}
 
-		// Calculate time remaining (60 seconds for answering phase)
-		const phaseStartTime = new Date(gameRound.phase_started_at).getTime();
-		const now = Date.now();
-		const elapsed = Math.floor((now - phaseStartTime) / 1000);
-		const timeLimit = gameRound.phase === 'answering' ? 60 : 30; // 60s for answering, 30s for voting
-		const timeRemaining = Math.max(0, timeLimit - elapsed);
-
 		// Get submitted answers count
 		const { data: answers, error: answersError } = await supabase
 			.from('answers')
@@ -62,14 +56,26 @@ export const GET: RequestHandler = async ({ params }) => {
 
 		const submittedCount = answers?.length || 0;
 
+		// Get submitted votes count
+		const { count: votedCount, error: votesError } = await supabase
+			.from('votes')
+			.select('id', { count: 'exact', head: true })
+			.eq('game_id', game.id)
+			.eq('round_number', game.current_round);
+
+		if (votesError) {
+			console.error('Error counting votes:', votesError);
+		}
+
 		return json({
 			promptId: gameRound.prompts.id,
 			topic1: gameRound.prompts.topic1,
 			topic2: gameRound.prompts.topic2,
 			roundNumber: gameRound.round_number,
+			totalRounds: OVERLAP_TOTAL_ROUNDS,
 			phase: gameRound.phase,
-			timeRemaining,
-			submittedCount
+			submittedCount,
+			votedCount: votedCount || 0
 		});
 	} catch (error) {
 		console.error('Unexpected error:', error);

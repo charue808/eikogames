@@ -11,6 +11,10 @@
 	let gameState = $state<any>(null);
 	let currentPrompt = $state<any>(null);
 	let votingAnswers = $state<any[]>([]);
+	let results = $state<any>(null);
+	let isAdvancingRound = $state(false);
+	let isResetting = $state(false);
+	let winners = $derived(results?.leaderboard.filter((e: any) => e.place === 1) ?? []);
 
 	onMount(() => {
 		origin = window.location.origin;
@@ -52,11 +56,28 @@
 			if (stateResponse.ok) {
 				gameState = await stateResponse.json();
 
+				// Back in the lobby (Play Again) - forget the previous game
+				if (gameState.status === 'lobby') {
+					currentPrompt = null;
+					votingAnswers = [];
+					results = null;
+				}
+
+				// Game over - make sure the final scores are loaded
+				if (gameState.status === 'finished' && !results) {
+					await fetchResults();
+				}
+
 				// If game is playing, fetch current prompt
 				if (gameState.status === 'playing') {
 					const promptResponse = await fetch(`/api/overlap/${roomCode}/current-prompt`);
 					if (promptResponse.ok) {
 						const newPrompt = await promptResponse.json();
+
+						// New round - clear the previous round's answers
+						if (currentPrompt && newPrompt.roundNumber !== currentPrompt.roundNumber) {
+							votingAnswers = [];
+						}
 
 						// Check if phase changed to voting - fetch answers
 						if (currentPrompt && currentPrompt.phase !== 'voting' && newPrompt.phase === 'voting') {
@@ -69,14 +90,18 @@
 						}
 
 						currentPrompt = newPrompt;
-						console.log('[TV] Current prompt:', currentPrompt);
 
-						// Auto-advance when all players have submitted in answering phase
-						if (currentPrompt.phase === 'answering' && currentPrompt.submittedCount === players.length) {
-							await checkPhaseTransition();
+						// Load results once per round
+						if (newPrompt.phase === 'results' && results?.roundNumber !== newPrompt.roundNumber) {
+							await fetchResults();
 						}
-						// Auto-advance phase when timer reaches 0 for other phases
-						else if (currentPrompt.timeRemaining === 0 && currentPrompt.phase !== 'results') {
+
+						// Auto-advance as soon as every player has answered / voted
+						const everyoneAnswered =
+							currentPrompt.phase === 'answering' && currentPrompt.submittedCount >= players.length;
+						const everyoneVoted =
+							currentPrompt.phase === 'voting' && currentPrompt.votedCount >= players.length;
+						if (players.length > 0 && (everyoneAnswered || everyoneVoted)) {
 							await checkPhaseTransition();
 						}
 					} else {
@@ -126,8 +151,73 @@
 		}
 	}
 
+	async function fetchResults() {
+		try {
+			const response = await fetch(`/api/overlap/${roomCode}/results`);
+			if (response.ok) {
+				results = await response.json();
+			} else {
+				console.error('[TV] Failed to fetch results:', await response.text());
+			}
+		} catch (error) {
+			console.error('[TV] Error fetching results:', error);
+		}
+	}
+
+	async function nextRound() {
+		if (isAdvancingRound) return;
+		isAdvancingRound = true;
+		try {
+			const response = await fetch(`/api/overlap/${roomCode}/next-round`, { method: 'POST' });
+			if (response.ok) {
+				await pollGameData();
+			} else {
+				console.error('[TV] Failed to start next round:', await response.text());
+			}
+		} catch (error) {
+			console.error('[TV] Error starting next round:', error);
+		} finally {
+			isAdvancingRound = false;
+		}
+	}
+
+	async function finishGame() {
+		if (isAdvancingRound) return;
+		isAdvancingRound = true;
+		try {
+			const response = await fetch(`/api/overlap/${roomCode}/finish`, { method: 'POST' });
+			if (response.ok) {
+				await pollGameData();
+			} else {
+				console.error('[TV] Failed to finish game:', await response.text());
+			}
+		} catch (error) {
+			console.error('[TV] Error finishing game:', error);
+		} finally {
+			isAdvancingRound = false;
+		}
+	}
+
+	async function playAgain() {
+		if (isResetting) return;
+		isResetting = true;
+		try {
+			const response = await fetch(`/api/overlap/${roomCode}/play-again`, { method: 'POST' });
+			if (response.ok) {
+				await pollGameData();
+			} else {
+				console.error('[TV] Failed to reset game:', await response.text());
+				alert('Could not start a new game. Please try again.');
+			}
+		} catch (error) {
+			console.error('[TV] Error resetting game:', error);
+		} finally {
+			isResetting = false;
+		}
+	}
+
 	async function checkPhaseTransition() {
-		if (!currentPrompt || currentPrompt.timeRemaining > 0) return;
+		if (!currentPrompt) return;
 
 		console.log('[TV] Attempting to advance phase from:', currentPrompt.phase);
 
@@ -216,10 +306,7 @@
 				<!-- ANSWERING PHASE VIEW -->
 				<div class="game-content">
 					<div class="round-info">
-						<div class="round-number">Round {currentPrompt.roundNumber}</div>
-						<div class="timer" class:warning={currentPrompt.timeRemaining < 10}>
-							{currentPrompt.timeRemaining}s
-						</div>
+						<div class="round-number">Round {currentPrompt.roundNumber} of {currentPrompt.totalRounds}</div>
 					</div>
 
 					<div class="prompt-container">
@@ -258,10 +345,7 @@
 				<!-- VOTING PHASE VIEW -->
 				<div class="game-content">
 					<div class="round-info">
-						<div class="round-number">Round {currentPrompt.roundNumber} - Voting</div>
-						<div class="timer" class:warning={currentPrompt.timeRemaining < 10}>
-							{currentPrompt.timeRemaining}s
-						</div>
+						<div class="round-number">Round {currentPrompt.roundNumber} of {currentPrompt.totalRounds} - Voting</div>
 					</div>
 
 					<div class="voting-container">
@@ -282,7 +366,6 @@
 								{#each votingAnswers as answer}
 									<div class="tv-answer-card">
 										<div class="tv-answer-text">{answer.answerText}</div>
-										<div class="tv-answer-author">by {answer.playerName}</div>
 									</div>
 								{/each}
 							</div>
@@ -293,15 +376,109 @@
 				<!-- RESULTS PHASE VIEW -->
 				<div class="game-content">
 					<div class="round-info">
-						<div class="round-number">Round {currentPrompt.roundNumber} - Results</div>
+						<div class="round-number">Round {currentPrompt.roundNumber} of {currentPrompt.totalRounds} - Results</div>
 					</div>
 
 					<div class="results-container">
 						<h2 class="instruction">Round Complete!</h2>
-						<p class="results-message">Results coming soon...</p>
+						<div class="voting-prompt">
+							<div class="topic topic-1">{currentPrompt.topic1}</div>
+							<div class="overlap-icon">∩</div>
+							<div class="topic topic-2">{currentPrompt.topic2}</div>
+						</div>
+
+						{#if !results}
+							<p class="results-message">Counting votes...</p>
+						{:else}
+							<div class="results-layout">
+								<div class="results-answers">
+									{#each results.answers as answer, i (answer.answerId)}
+										<div
+											class="result-card"
+											class:winner={i === 0 && answer.voteCount > 0}
+											style="animation-delay: {i * 0.4}s"
+										>
+											<div class="result-text">{answer.answerText}</div>
+											<div class="result-meta">
+												<span class="result-author">by {answer.playerName}</span>
+												<span class="result-votes">
+													{answer.voteCount} {answer.voteCount === 1 ? 'vote' : 'votes'}
+												</span>
+											</div>
+										</div>
+									{/each}
+								</div>
+
+								<div class="leaderboard">
+									<h3>Scores</h3>
+									{#each results.leaderboard as entry (entry.playerId)}
+										<div class="leaderboard-row">
+											<span class="leaderboard-place">{entry.place}</span>
+											<span class="leaderboard-name">{entry.playerName}</span>
+											{#if entry.roundPoints > 0}
+												<span class="leaderboard-gain">+{entry.roundPoints}</span>
+											{/if}
+											<span class="leaderboard-score">{entry.score}</span>
+										</div>
+									{/each}
+								</div>
+							</div>
+
+							{#if currentPrompt.roundNumber < currentPrompt.totalRounds}
+								<button class="start-game-button" onclick={nextRound} disabled={isAdvancingRound}>
+									{isAdvancingRound ? 'Starting...' : 'Next Round'}
+								</button>
+							{:else}
+								<button class="start-game-button" onclick={finishGame} disabled={isAdvancingRound}>
+									Final Scores
+								</button>
+							{/if}
+						{/if}
 					</div>
 				</div>
 			{/if}
+		{:else if gameState?.status === 'finished'}
+			<!-- GAME OVER VIEW -->
+			<div class="game-content">
+				<div class="final-container">
+					<h2 class="instruction">Game Over!</h2>
+
+					{#if !results}
+						<p class="results-message">Adding up the scores...</p>
+					{:else}
+						{#if winners.length > 0}
+							<div class="winner-banner">
+								<div class="winner-crown">👑</div>
+								<div class="winner-names">
+									{winners.map((w: any) => w.playerName).join(' & ')}
+								</div>
+								<div class="winner-label">
+									{winners.length > 1 ? 'tie for the win' : 'wins'} with {winners[0].score}
+									{winners[0].score === 1 ? 'point' : 'points'}!
+								</div>
+							</div>
+						{/if}
+
+						<div class="final-leaderboard">
+							{#each results.leaderboard as entry, i (entry.playerId)}
+								<div
+									class="final-row"
+									class:first={entry.place === 1}
+									style="animation-delay: {i * 0.3}s"
+								>
+									<span class="final-place">{entry.place}</span>
+									<span class="final-name">{entry.playerName}</span>
+									<span class="final-score">{entry.score}</span>
+								</div>
+							{/each}
+						</div>
+
+						<button class="start-game-button" onclick={playAgain} disabled={isResetting}>
+							{isResetting ? 'Resetting...' : 'Play Again'}
+						</button>
+					{/if}
+				</div>
+			</div>
 		{/if}
 	</div>
 </main>
@@ -472,6 +649,12 @@
 		box-shadow: 0 15px 40px rgba(76, 175, 80, 0.6);
 	}
 
+	.start-game-button:disabled {
+		opacity: 0.6;
+		cursor: default;
+		animation: none;
+	}
+
 	.start-game-button:active {
 		transform: scale(0.95);
 	}
@@ -548,19 +731,6 @@
 		font-family: 'Righteous', cursive;
 		font-size: 2rem;
 		color: #2d1810;
-	}
-
-	.timer {
-		font-family: 'Righteous', cursive;
-		font-size: 3rem;
-		color: #ff6b6b;
-		min-width: 100px;
-		text-align: right;
-	}
-
-	.timer.warning {
-		color: #c62828;
-		animation: pulse 1s infinite;
 	}
 
 	@keyframes pulse {
@@ -796,13 +966,6 @@
 		text-align: center;
 	}
 
-	.tv-answer-author {
-		font-size: 1.2rem;
-		color: #999;
-		font-style: italic;
-		text-align: center;
-	}
-
 	.no-votes-message {
 		text-align: center;
 		padding: 3rem;
@@ -838,5 +1001,184 @@
 		font-size: 1.5rem;
 		color: #5d3a2e;
 		font-style: italic;
+	}
+
+	/* GAME OVER STYLES */
+	.final-container {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		background: rgba(255, 255, 255, 0.8);
+		padding: 3rem;
+		border-radius: 30px;
+		backdrop-filter: blur(10px);
+		text-align: center;
+	}
+
+	.winner-banner {
+		margin-bottom: 2.5rem;
+		animation: bounceInCenter 0.8s ease-out;
+	}
+
+	@keyframes bounceInCenter {
+		0% { opacity: 0; transform: scale(0.3); }
+		60% { transform: scale(1.08); }
+		100% { opacity: 1; transform: scale(1); }
+	}
+
+	.winner-crown {
+		font-size: 4rem;
+	}
+
+	.winner-names {
+		font-family: 'Righteous', cursive;
+		font-size: 3.5rem;
+		color: #ff6b6b;
+	}
+
+	.winner-label {
+		font-size: 1.6rem;
+		color: #2d1810;
+		font-weight: 700;
+	}
+
+	.final-leaderboard {
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+		width: 100%;
+		max-width: 700px;
+	}
+
+	.final-row {
+		display: flex;
+		align-items: center;
+		gap: 1.5rem;
+		background: white;
+		border: 3px solid rgba(45, 24, 16, 0.1);
+		border-radius: 20px;
+		padding: 1.25rem 2rem;
+		font-size: 1.8rem;
+		color: #2d1810;
+		opacity: 0;
+		animation: slideIn 0.4s ease-out forwards;
+	}
+
+	.final-row.first {
+		border-color: #ffb300;
+		box-shadow: 0 10px 30px rgba(255, 179, 0, 0.35);
+	}
+
+	.final-place {
+		font-family: 'Righteous', cursive;
+		width: 2rem;
+	}
+
+	.final-name {
+		flex: 1;
+		text-align: left;
+		font-weight: 700;
+	}
+
+	.final-score {
+		font-family: 'Righteous', cursive;
+	}
+
+	.results-layout {
+		display: grid;
+		grid-template-columns: 2fr 1fr;
+		gap: 2rem;
+		width: 100%;
+		max-width: 1300px;
+		text-align: left;
+	}
+
+	.results-answers {
+		display: flex;
+		flex-direction: column;
+		gap: 1.25rem;
+	}
+
+	.result-card {
+		background: white;
+		border: 3px solid rgba(45, 24, 16, 0.1);
+		border-radius: 20px;
+		padding: 1.5rem 2rem;
+		opacity: 0;
+		animation: slideIn 0.4s ease-out forwards;
+	}
+
+	.result-card.winner {
+		border-color: #ffb300;
+		box-shadow: 0 10px 30px rgba(255, 179, 0, 0.35);
+	}
+
+	.result-text {
+		font-size: 1.8rem;
+		font-weight: 700;
+		color: #2d1810;
+	}
+
+	.result-meta {
+		display: flex;
+		justify-content: space-between;
+		margin-top: 0.75rem;
+		font-size: 1.2rem;
+	}
+
+	.result-author {
+		color: #5d3a2e;
+	}
+
+	.result-votes {
+		font-weight: 700;
+		color: #ff6b6b;
+	}
+
+	.leaderboard {
+		background: white;
+		border-radius: 20px;
+		padding: 1.5rem 2rem;
+		align-self: start;
+	}
+
+	.leaderboard h3 {
+		font-family: 'Righteous', cursive;
+		font-size: 1.8rem;
+		color: #2d1810;
+		margin: 0 0 1rem 0;
+	}
+
+	.leaderboard-row {
+		display: flex;
+		align-items: center;
+		gap: 1rem;
+		padding: 0.75rem 0;
+		font-size: 1.4rem;
+		color: #2d1810;
+		border-top: 1px solid rgba(45, 24, 16, 0.08);
+	}
+
+	.leaderboard-place {
+		font-family: 'Righteous', cursive;
+		width: 1.5rem;
+	}
+
+	.leaderboard-name {
+		flex: 1;
+		font-weight: 700;
+	}
+
+	.leaderboard-gain {
+		color: #4caf50;
+		font-weight: 700;
+	}
+
+	.leaderboard-score {
+		font-family: 'Righteous', cursive;
+		min-width: 2rem;
+		text-align: right;
 	}
 </style>

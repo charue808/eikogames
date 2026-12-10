@@ -18,6 +18,7 @@
 	let hasVoted = false;
 	let isVoting = false;
 	let voteError = '';
+	let results: any = null;
 
 	onMount(() => {
 		playerId = localStorage.getItem('eiko-player-id') || '';
@@ -47,6 +48,16 @@
 				gameStatus = data.status;
 				playerCount = data.playerCount;
 
+				// Back in the lobby (Play Again) - forget the previous game
+				if (gameStatus === 'lobby' && (currentPrompt || results)) {
+					resetGameState();
+				}
+
+				// Game over - make sure the final scores are loaded
+				if (gameStatus === 'finished' && !results) {
+					await fetchResults();
+				}
+
 				// If game is playing, fetch current prompt
 				if (gameStatus === 'playing') {
 					const promptResponse = await fetch(`/api/overlap/${roomCode}/current-prompt`);
@@ -74,16 +85,18 @@
 						}
 
 						currentPrompt = newPrompt;
-						console.log('Player current prompt:', currentPrompt);
+
+						// Load results once per round
+						if (newPrompt.phase === 'results' && results?.roundNumber !== newPrompt.roundNumber) {
+							await fetchResults();
+						}
 
 						// Auto-advance when all players have completed their action
 						if (currentPrompt.phase === 'answering' && hasSubmitted && currentPrompt.submittedCount === playerCount && playerCount > 0) {
 							console.log('[Player] All players submitted, advancing phase...');
 							await checkPhaseTransition();
-						} else if (currentPrompt.phase === 'voting' && hasVoted) {
-							console.log('[Player] Checking if voting is complete...');
-							// We don't know the vote count from the player side, so just try to advance
-							// The server will reject if not all votes are in
+						} else if (currentPrompt.phase === 'voting' && hasVoted && currentPrompt.votedCount >= playerCount && playerCount > 0) {
+							console.log('[Player] All players voted, advancing phase...');
 							await checkPhaseTransition();
 						}
 					} else {
@@ -183,8 +196,36 @@
 		}
 	}
 
+	function resetGameState() {
+		currentPrompt = null;
+		answerText = '';
+		hasSubmitted = false;
+		submitError = '';
+		votingAnswers = [];
+		hasVoted = false;
+		voteError = '';
+		results = null;
+	}
+
+	async function fetchResults() {
+		try {
+			const response = await fetch(`/api/overlap/${roomCode}/results`);
+			if (response.ok) {
+				results = await response.json();
+			} else {
+				console.error('Failed to fetch results:', await response.text());
+			}
+		} catch (error) {
+			console.error('Error fetching results:', error);
+		}
+	}
+
+	$: myAnswer = results?.answers.find((a: any) => a.playerId === playerId);
+	$: myStanding = results?.leaderboard.find((e: any) => e.playerId === playerId);
+	$: winners = results?.leaderboard.filter((e: any) => e.place === 1) ?? [];
+
 	async function checkPhaseTransition() {
-		if (!currentPrompt || currentPrompt.timeRemaining > 0) return;
+		if (!currentPrompt) return;
 
 		console.log('Attempting to advance phase from:', currentPrompt.phase);
 
@@ -231,17 +272,14 @@
 					<div class="spinner"></div>
 					<h2>Waiting for players...</h2>
 					<p>{playerCount}/4 players joined</p>
-					<p class="hint">Game will start when all 4 players are ready!</p>
+					<p class="hint">The host will start the game from the TV.</p>
 				</div>
 			{:else if gameStatus === 'playing' && currentPrompt}
 				{#if currentPrompt.phase === 'answering'}
 					<div class="answering-state">
-						<div class="timer-badge" class:warning={currentPrompt.timeRemaining < 10}>
-							{currentPrompt.timeRemaining}s
-						</div>
 
 						<div class="prompt-display">
-							<h2>Round {currentPrompt.roundNumber}</h2>
+							<h2>Round {currentPrompt.roundNumber} of {currentPrompt.totalRounds}</h2>
 							<p class="instruction">What belongs in both?</p>
 							<div class="topics">
 								<div class="topic topic-1">{currentPrompt.topic1}</div>
@@ -287,12 +325,9 @@
 					</div>
 				{:else if currentPrompt.phase === 'voting'}
 					<div class="voting-state">
-						<div class="timer-badge" class:warning={currentPrompt.timeRemaining < 10}>
-							{currentPrompt.timeRemaining}s
-						</div>
 
 						<div class="prompt-display">
-							<h2>Round {currentPrompt.roundNumber}</h2>
+							<h2>Round {currentPrompt.roundNumber} of {currentPrompt.totalRounds}</h2>
 							<p class="instruction">Vote for the best answer!</p>
 							<div class="topics">
 								<div class="topic topic-1">{currentPrompt.topic1}</div>
@@ -317,7 +352,6 @@
 											disabled={isVoting}
 										>
 											<div class="answer-text">{answer.answerText}</div>
-											<div class="answer-author">by {answer.playerName}</div>
 										</button>
 									{/each}
 								</div>
@@ -336,11 +370,85 @@
 				{:else if currentPrompt.phase === 'results'}
 					<div class="results-state">
 						<div class="prompt-display">
-							<h2>Round {currentPrompt.roundNumber} Results</h2>
-							<p class="instruction">Coming soon...</p>
+							<h2>Round {currentPrompt.roundNumber} of {currentPrompt.totalRounds} Results</h2>
 						</div>
+
+						{#if !results}
+							<p class="hint">Counting votes...</p>
+						{:else}
+							{#if myAnswer}
+								<div class="my-result">
+									<p class="my-result-label">Your answer</p>
+									<p class="my-result-text">{myAnswer.answerText}</p>
+									<p class="my-result-votes">
+										+{myAnswer.voteCount} {myAnswer.voteCount === 1 ? 'point' : 'points'}
+									</p>
+								</div>
+							{/if}
+
+							{#if myStanding}
+								<p class="my-standing">
+									You're in place {myStanding.place} with {myStanding.score}
+									{myStanding.score === 1 ? 'point' : 'points'}
+								</p>
+							{/if}
+
+							<div class="results-list">
+								{#each results.answers as answer (answer.answerId)}
+									<div class="results-row" class:mine={answer.playerId === playerId}>
+										<div>
+											<div class="results-row-text">{answer.answerText}</div>
+											<div class="results-row-author">{answer.playerName}</div>
+										</div>
+										<div class="results-row-votes">{answer.voteCount}</div>
+									</div>
+								{/each}
+							</div>
+
+							<p class="hint">Look at the TV for the scoreboard</p>
+							<p class="hint">
+								{currentPrompt.roundNumber < currentPrompt.totalRounds
+									? 'Waiting for the host to start the next round...'
+									: 'Waiting for the host to show the final scores...'}
+							</p>
+						{/if}
 					</div>
 				{/if}
+			{:else if gameStatus === 'finished'}
+				<div class="results-state">
+					<div class="prompt-display">
+						<h2>Game Over!</h2>
+					</div>
+
+					{#if !results}
+						<p class="hint">Adding up the scores...</p>
+					{:else}
+						{#if myStanding}
+							<div class="my-result">
+								<p class="my-result-label">
+									{myStanding.place === 1
+										? winners.length > 1 ? 'You tied for the win!' : 'You won!'
+										: 'You finished'}
+								</p>
+								<p class="final-place-big">#{myStanding.place}</p>
+								<p class="my-result-votes">
+									{myStanding.score} {myStanding.score === 1 ? 'point' : 'points'}
+								</p>
+							</div>
+						{/if}
+
+						<div class="results-list">
+							{#each results.leaderboard as entry (entry.playerId)}
+								<div class="results-row" class:mine={entry.playerId === playerId}>
+									<div class="results-row-text">{entry.place}. {entry.playerName}</div>
+									<div class="results-row-votes">{entry.score}</div>
+								</div>
+							{/each}
+						</div>
+
+						<p class="hint">The host can start a new game from the TV.</p>
+					{/if}
+				</div>
 			{/if}
 		</div>
 	</div>
@@ -478,23 +586,6 @@
 			opacity: 1;
 			transform: translateY(0);
 		}
-	}
-
-	.timer-badge {
-		align-self: flex-end;
-		background: #ff6b6b;
-		color: white;
-		font-family: 'Righteous', cursive;
-		font-size: 1.5rem;
-		padding: 0.75rem 1.5rem;
-		border-radius: 50px;
-		min-width: 80px;
-		text-align: center;
-	}
-
-	.timer-badge.warning {
-		background: #c62828;
-		animation: pulse 1s infinite;
 	}
 
 	@keyframes pulse {
@@ -753,12 +844,6 @@
 		margin-bottom: 0.5rem;
 	}
 
-	.answer-author {
-		font-size: 0.95rem;
-		color: #999;
-		font-style: italic;
-	}
-
 	.no-answers {
 		flex: 1;
 		display: flex;
@@ -794,5 +879,83 @@
 		flex-direction: column;
 		gap: 1.5rem;
 		animation: fadeIn 0.5s ease-out;
+	}
+	.my-result {
+		background: rgba(255, 179, 0, 0.15);
+		border: 2px solid #ffb300;
+		border-radius: 20px;
+		padding: 1.25rem;
+		text-align: center;
+	}
+
+	.my-result-label {
+		margin: 0;
+		font-size: 0.9rem;
+		color: #5d3a2e;
+	}
+
+	.my-result-text {
+		margin: 0.5rem 0;
+		font-size: 1.4rem;
+		font-weight: 700;
+		color: #2d1810;
+	}
+
+	.my-result-votes {
+		margin: 0;
+		font-family: 'Righteous', cursive;
+		font-size: 1.5rem;
+		color: #4caf50;
+	}
+
+	.final-place-big {
+		margin: 0.25rem 0;
+		font-family: 'Righteous', cursive;
+		font-size: 3rem;
+		color: #2d1810;
+	}
+
+	.my-standing {
+		margin: 0;
+		text-align: center;
+		font-weight: 700;
+		color: #2d1810;
+	}
+
+	.results-list {
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+	}
+
+	.results-row {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 1rem;
+		background: white;
+		border: 2px solid rgba(45, 24, 16, 0.1);
+		border-radius: 15px;
+		padding: 0.9rem 1.1rem;
+	}
+
+	.results-row.mine {
+		border-color: #ffb300;
+	}
+
+	.results-row-text {
+		font-weight: 700;
+		color: #2d1810;
+	}
+
+	.results-row-author {
+		font-size: 0.9rem;
+		color: #5d3a2e;
+	}
+
+	.results-row-votes {
+		font-family: 'Righteous', cursive;
+		font-size: 1.4rem;
+		color: #ff6b6b;
 	}
 </style>

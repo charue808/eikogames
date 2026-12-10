@@ -1,7 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { supabase } from '$lib/supabase';
-import { getNameOfJSDocTypedef } from 'typescript';
 
 export const POST: RequestHandler = async ({ params, request }) => {
 	const { roomId } = params;
@@ -55,13 +54,6 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		if (playerError) {
 			console.error('Error creating player:', playerError);
 			return json({ error: 'Failed to join game'}, { status: 500 });
-		}
-
-		if (( count || 0) + 1 === 4) {
-			await supabase
-				.from('games')
-				.update({ status: 'playing', current_round: 1})
-				.eq('id', game.id)
 		}
 
 		return json({
