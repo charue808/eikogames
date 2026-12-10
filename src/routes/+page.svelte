@@ -31,10 +31,9 @@
         <p>Find the perfect connection between two topics. 2-4 players, TV + phones.</p>
       </a>
 
-      <!-- Future Single Player Game -->
-      <div class="game-card single-player coming-soon">
+      <a href="/garden-loop" class="game-card single-player">
         <div class="game-header">
-          <div class="game-icon">🎯</div>
+          <div class="game-icon" aria-hidden="true">🌱</div>
           <span class="player-badge single-player">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
               <circle cx="8" cy="5" r="3"/>
@@ -43,9 +42,9 @@
             Single Player
           </span>
         </div>
-        <h2>Coming Soon</h2>
-        <p>Solo challenges and puzzles</p>
-      </div>
+        <h2>Garden Loop</h2>
+        <p>Follow the clues to build one continuous fence in a cozy solo logic puzzle.</p>
+      </a>
 
       <!-- Future Multiplayer Game -->
       <div class="game-card multiplayer coming-soon">
