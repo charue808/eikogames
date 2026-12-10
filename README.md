@@ -10,7 +10,7 @@ A cozy game hub with a goal of releasing new games quarterly. Play at [eikogames
 
 ## Technical Highlights
 
-- **Real-time multiplayer** — Supabase Realtime subscriptions keep all clients in sync with zero polling
+- **Multiplayer synchronization** — The host board and player screens poll the game API every two seconds
 - **Phase-based game engine** — Server-side state machine drives answering → voting → results transitions
 - **Room-based architecture** — Short room codes + QR code generation for frictionless phone joining
 - **SvelteKit full-stack** — API routes handle game logic server-side; Svelte 5 powers the reactive frontend
@@ -19,15 +19,14 @@ A cozy game hub with a goal of releasing new games quarterly. Play at [eikogames
 ## Architecture
 
 ```
-Browser (TV/Host)  ←──  Supabase Realtime  ──→  Browser (Phone/Player)
-        │                                                │
-        └──────────  SvelteKit API Routes  ──────────────┘
-                            │
-                      Supabase (DB)
+Browser (TV/Host)  ──┐                 ┌──  Browser (Phone/Player)
+                     └── SvelteKit API ─┘
+                              │
+                        Supabase (DB)
 ```
 
 - **SvelteKit API routes** act as the game server, managing room creation, player joins, answer submissions, voting, and phase transitions
-- **Supabase** handles persistence and real-time pub/sub so all clients stay synchronized
+- **Supabase** stores games, players, rounds, answers, and votes
 - **Netlify** hosts the production build
 
 ## Tech Stack
@@ -37,7 +36,7 @@ Browser (TV/Host)  ←──  Supabase Realtime  ──→  Browser (Phone/Playe
 | Frontend   | SvelteKit, Svelte 5, TypeScript   |
 | Backend    | SvelteKit API routes              |
 | Database   | Supabase (PostgreSQL)             |
-| Realtime   | Supabase Realtime subscriptions   |
+| Game sync  | HTTP polling via SvelteKit API   |
 | Hosting    | Netlify                           |
 | Utilities  | QR code generation (`qrcode`)     |
 
@@ -72,18 +71,18 @@ src/
 
 ### Prerequisites
 
-- Node.js 18+
+- Node.js 24 recommended (run `nvm use`); Node.js 22.13+ on the 22.x line is also supported.
 - A [Supabase](https://supabase.com) project
 
 ### Setup
 
 ```bash
 # Install dependencies
-npm install
+npm ci
 
 # Set up environment variables
 cp .env.example .env
-# Add your SUPABASE_URL and SUPABASE_ANON_KEY
+# Set PUBLIC_SUPABASE_URL and PUBLIC_SUPABASE_PUBLISHABLE_KEY
 
 # Run the database schema
 # Execute supabase-schema.sql against your Supabase project
@@ -91,6 +90,10 @@ cp .env.example .env
 # Start the dev server
 npm run dev
 ```
+
+### Dependency updates
+
+npm and `package-lock.json` are the source of truth for clean installs. If a dependency update changes `package.json`, run `npm install --package-lock-only`, then verify with `npm ci` and `npm run build`.
 
 ### Scripts
 
