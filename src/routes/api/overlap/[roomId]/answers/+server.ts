@@ -2,12 +2,17 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { supabase } from '$lib/supabase';
 
+/**
+ * This round's answers for the rating screen. Authors stay hidden; the asking
+ * player's own answer is flagged with `isMine` so the phone can show it but not
+ * let them rate it. Sorted by ID so the order is random but the same everywhere
+ * (submission order would give away who answered first).
+ */
 export const GET: RequestHandler = async ({ params, url }) => {
 	try {
 		const { roomId } = params;
 		const playerId = url.searchParams.get('playerId');
 
-		// Get the game
 		const { data: game, error: gameError } = await supabase
 			.from('games')
 			.select('id, status, current_round, current_phase')
@@ -22,53 +27,35 @@ export const GET: RequestHandler = async ({ params, url }) => {
 			return json({ error: 'Game not started' }, { status: 400 });
 		}
 
-		// Get answers for the current round
 		const { data: answers, error: answersError } = await supabase
 			.from('answers')
-			.select(`
-				id,
-				answer_text,
-				player_id
-			`)
+			.select('id, answer_text, player_id')
 			.eq('game_id', game.id)
-			.eq('round_number', game.current_round);
+			.eq('round_number', game.current_round)
+			.order('id', { ascending: true });
 
 		if (answersError) {
 			console.error('Error fetching answers:', answersError);
 			return json({ error: 'Failed to fetch answers' }, { status: 500 });
 		}
 
-		console.log(`[Voting Answers] Game: ${game.id}, Round: ${game.current_round}, Total answers: ${answers?.length || 0}`);
-		console.log('[Voting Answers] All answers:', JSON.stringify(answers, null, 2));
-
-		// Filter out the current player's answer (can't vote for yourself)
-		const votableAnswers = answers?.filter(answer => {
-			// Use player_id field directly instead of nested players.id
-			const isOwnAnswer = answer.player_id === playerId;
-			console.log(`[Voting Answers] Answer ${answer.id} by player ${answer.player_id}, current player: ${playerId}, is own answer: ${isOwnAnswer}`);
-			return !isOwnAnswer;
-		}) || [];
-
-		console.log(`[Voting Answers] Votable answers count: ${votableAnswers.length}`);
-
-		// Check if the current player has already voted
 		let hasVoted = false;
 		if (playerId) {
-			const { data: vote } = await supabase
+			const { count } = await supabase
 				.from('votes')
-				.select('id')
+				.select('id', { count: 'exact', head: true })
 				.eq('game_id', game.id)
 				.eq('round_number', game.current_round)
-				.eq('voter_id', playerId)
-				.single();
+				.eq('voter_id', playerId);
 
-			hasVoted = !!vote;
+			hasVoted = !!count;
 		}
 
 		return json({
-			answers: votableAnswers.map(answer => ({
+			answers: (answers ?? []).map((answer) => ({
 				id: answer.id,
-				answerText: answer.answer_text
+				answerText: answer.answer_text,
+				isMine: !!playerId && answer.player_id === playerId
 			})),
 			hasVoted
 		});

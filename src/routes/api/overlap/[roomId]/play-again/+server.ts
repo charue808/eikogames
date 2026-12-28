@@ -3,8 +3,9 @@ import type { RequestHandler } from './$types';
 import { supabase } from '$lib/supabase';
 
 /**
- * Reset a finished game back to the lobby with the same room code and players.
- * Clears the previous game's rounds, answers and votes and sets scores to 0.
+ * Reset the game back to the lobby with the same room code and players.
+ * Used by Play Again (finished game) and the host's Restart (game in progress).
+ * Clears the game's rounds, answers and votes and sets scores to 0.
  */
 export const POST: RequestHandler = async ({ params }) => {
 	try {
@@ -20,12 +21,18 @@ export const POST: RequestHandler = async ({ params }) => {
 			return json({ error: 'Game not found' }, { status: 404 });
 		}
 
-		if (game.status === 'lobby') {
-			return json({ success: true, status: 'lobby' });
-		}
+		// Back to the lobby first, so answers or votes sent during the reset are
+		// rejected (they need status 'playing') and can't leak into the next game.
+		// The cleanup below still runs if the game is already in the lobby, so a
+		// retry after a failed reset finishes the job.
+		const { error: updateError } = await supabase
+			.from('games')
+			.update({ status: 'lobby', current_round: 0, current_phase: null, phase_started_at: null })
+			.eq('id', game.id);
 
-		if (game.status !== 'finished') {
-			return json({ error: 'Game is still in progress' }, { status: 400 });
+		if (updateError) {
+			console.error('Error resetting game:', updateError);
+			return json({ error: 'Failed to reset game' }, { status: 500 });
 		}
 
 		// Children first: votes -> answers -> rounds
@@ -55,16 +62,6 @@ export const POST: RequestHandler = async ({ params }) => {
 
 		if (scoreError) {
 			console.error('Error resetting scores:', scoreError);
-			return json({ error: 'Failed to reset game' }, { status: 500 });
-		}
-
-		const { error: updateError } = await supabase
-			.from('games')
-			.update({ status: 'lobby', current_round: 0, current_phase: null, phase_started_at: null })
-			.eq('id', game.id);
-
-		if (updateError) {
-			console.error('Error resetting game:', updateError);
 			return json({ error: 'Failed to reset game' }, { status: 500 });
 		}
 

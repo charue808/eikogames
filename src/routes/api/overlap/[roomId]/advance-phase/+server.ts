@@ -93,10 +93,10 @@ export const POST: RequestHandler = async ({ params }) => {
 
 			const playerCount = players?.length || 0;
 
-			// Check how many votes were submitted
+			// Check how many players have voted (one row per rating, so count voters)
 			const { data: votes, error: votesError } = await supabase
 				.from('votes')
-				.select('id')
+				.select('voter_id')
 				.eq('game_id', game.id)
 				.eq('round_number', game.current_round);
 
@@ -105,7 +105,7 @@ export const POST: RequestHandler = async ({ params }) => {
 				return json({ error: 'Failed to check votes' }, { status: 500 });
 			}
 
-			const voteCount = votes?.length || 0;
+			const voteCount = new Set((votes ?? []).map((v) => v.voter_id)).size;
 
 			// Check if all players have voted
 			if (voteCount < playerCount) {

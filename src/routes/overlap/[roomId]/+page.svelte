@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import { page } from "$app/state";
+	import { goto } from "$app/navigation";
 	import QRCode from "qrcode";
 	import { ordinal } from '$lib/overlap';
 
@@ -15,7 +16,12 @@
 	let results = $state<any>(null);
 	let isAdvancingRound = $state(false);
 	let isResetting = $state(false);
-	let winners = $derived(results?.leaderboard.filter((e: any) => e.place === 1) ?? []);
+	let menuOpen = $state(false);
+	/** Host action waiting for confirmation in the dialog */
+	let hostAction = $state<'restart' | 'end' | null>(null);
+	let isEnding = $state(false);
+	let winners = $derived(results?.leaderboard?.filter((e: any) => e.place === 1) ?? []);
+	const stars = (n: number) => `${n} ${n === 1 ? 'star' : 'stars'}`;
 	const PHASE_LABELS: Record<string, string> = { answering: 'Answering', voting: 'Voting', results: 'Results' };
 	let roundLabel = $derived(
 		gameState?.status === 'playing' && currentPrompt
@@ -62,6 +68,12 @@
 
 			// Poll game state
 			const stateResponse = await fetch(`/api/overlap/${roomCode}/state`);
+			// Room was ended (here or on another screen) - back to the start page
+			if (stateResponse.status === 404) {
+				clearInterval(pollInterval);
+				goto('/overlap');
+				return;
+			}
 			if (stateResponse.ok) {
 				gameState = await stateResponse.json();
 
@@ -73,7 +85,7 @@
 				}
 
 				// Game over - make sure the final scores are loaded
-				if (gameState.status === 'finished' && !results) {
+				if (gameState.status === 'finished' && !results?.final) {
 					await fetchResults();
 				}
 
@@ -225,6 +237,34 @@
 		}
 	}
 
+	async function confirmHostAction() {
+		if (hostAction === 'restart') {
+			await playAgain();
+			hostAction = null;
+		} else if (hostAction === 'end') {
+			await endRoom();
+		}
+	}
+
+	async function endRoom() {
+		if (isEnding) return;
+		isEnding = true;
+		try {
+			const response = await fetch(`/api/overlap/${roomCode}/end`, { method: 'POST' });
+			if (response.ok) {
+				clearInterval(pollInterval);
+				goto('/overlap');
+			} else {
+				console.error('[TV] Failed to end room:', await response.text());
+				alert('Could not end the room. Please try again.');
+			}
+		} catch (error) {
+			console.error('[TV] Error ending room:', error);
+		} finally {
+			isEnding = false;
+		}
+	}
+
 	async function checkPhaseTransition() {
 		if (!currentPrompt) return;
 
@@ -263,7 +303,31 @@
 			{#if roundLabel}
 				<div class="round-pill">{roundLabel}</div>
 			{/if}
-			<div class="room-code">Room: {roomCode}</div>
+			<div class="header-right">
+				<div class="room-code">Room: {roomCode}</div>
+				<div class="host-menu-wrap">
+					<button
+						class="menu-button"
+						onclick={() => (menuOpen = !menuOpen)}
+						aria-expanded={menuOpen}
+						aria-label="Host menu"
+					>
+						☰
+					</button>
+					{#if menuOpen}
+						<div class="host-menu">
+							{#if gameState?.status === 'playing' || gameState?.status === 'finished'}
+								<button onclick={() => { hostAction = 'restart'; menuOpen = false; }}>
+									Restart game
+								</button>
+							{/if}
+							<button class="danger" onclick={() => { hostAction = 'end'; menuOpen = false; }}>
+								End room
+							</button>
+						</div>
+					{/if}
+				</div>
+			</div>
 		</div>
 
 		{#if gameState?.status === 'lobby'}
@@ -351,7 +415,7 @@
 				<!-- VOTING PHASE VIEW -->
 				<div class="game-content">
 					<div class="voting-container">
-						<h2 class="instruction">Vote for the best answer!</h2>
+						<h2 class="instruction">Rate the answers on your phone!</h2>
 						<div class="voting-prompt">
 							<div class="topic topic-1">{currentPrompt.topic1}</div>
 							<div class="overlap-icon">∩</div>
@@ -375,7 +439,7 @@
 					</div>
 
 					<div class="submission-status">
-						<h3>Votes: {currentPrompt.votedCount}/{players.length}</h3>
+						<h3>Rated: {currentPrompt.votedCount}/{players.length}</h3>
 						<div class="player-status-grid">
 							{#each players as player}
 								{@const done = currentPrompt.votedPlayerIds?.includes(player.id)}
@@ -402,50 +466,28 @@
 						{#if !results}
 							<p class="results-message">Counting votes...</p>
 						{:else}
-							<div class="results-layout">
-								<div class="results-answers">
-									{#each results.answers as answer, i (answer.answerId)}
-										<div
-											class="result-card"
-											class:winner={answer.voteCount > 0 && answer.voteCount === results.answers[0].voteCount}
-											style="animation-delay: {i * 0.4}s"
-										>
-											<div class="result-text">{answer.answerText}</div>
-											<div class="result-meta">
-												<span class="result-author">by {answer.playerName}</span>
-												<span class="result-votes">
-													{answer.voteCount} {answer.voteCount === 1 ? 'vote' : 'votes'}
-												</span>
-											</div>
+							<div class="top-answers">
+								<p class="top-label">
+									{results.topAnswers.length > 1 ? 'Top answers (tie)' : 'Top answer'}
+								</p>
+								{#each results.topAnswers as top, i (top.answerId)}
+									<div class="result-card winner" style="animation-delay: {i * 0.4}s">
+										<div class="result-text">{top.answerText}</div>
+										<div class="result-meta">
+											<span class="result-author">by {top.playerName}</span>
 										</div>
-									{/each}
-								</div>
-
-								<div class="results-side">
-									<div class="leaderboard">
-										<h3>Scores</h3>
-										{#each results.leaderboard as entry (entry.playerId)}
-											<div class="leaderboard-row">
-												<span class="leaderboard-place">{ordinal(entry.place)}</span>
-												<span class="leaderboard-name">{entry.playerName}</span>
-												{#if entry.roundPoints > 0}
-													<span class="leaderboard-gain">+{entry.roundPoints}</span>
-												{/if}
-												<span class="leaderboard-score">{entry.score} {entry.score === 1 ? 'pt' : 'pts'}</span>
-											</div>
-										{/each}
 									</div>
-
-									{#if currentPrompt.roundNumber < currentPrompt.totalRounds}
-										<button class="start-game-button" onclick={nextRound} disabled={isAdvancingRound}>
-											{isAdvancingRound ? 'Starting...' : 'Next Round'}
-										</button>
-									{:else}
-										<button class="start-game-button" onclick={finishGame} disabled={isAdvancingRound}>
-											Final Scores
-										</button>
-									{/if}
-								</div>
+								{/each}
+								<p class="results-message">Scores are revealed at the end of the game.</p>
+								{#if currentPrompt.roundNumber < currentPrompt.totalRounds}
+									<button class="start-game-button" onclick={nextRound} disabled={isAdvancingRound}>
+										{isAdvancingRound ? 'Starting...' : 'Next Round'}
+									</button>
+								{:else}
+									<button class="start-game-button" onclick={finishGame} disabled={isAdvancingRound}>
+										Final Scores
+									</button>
+								{/if}
 							</div>
 						{/if}
 					</div>
@@ -457,7 +499,7 @@
 				<div class="final-container">
 					<h2 class="instruction">Game Over!</h2>
 
-					{#if !results}
+					{#if !results?.final}
 						<p class="results-message">Adding up the scores...</p>
 					{:else}
 						{#if winners.length > 0}
@@ -467,8 +509,7 @@
 									{winners.map((w: any) => w.playerName).join(' & ')}
 								</div>
 								<div class="winner-label">
-									{winners.length > 1 ? 'tie for the win' : 'wins'} with {winners[0].score}
-									{winners[0].score === 1 ? 'point' : 'points'}!
+									{winners.length > 1 ? 'tie for the win' : 'wins'} with {stars(winners[0].score)}!
 								</div>
 							</div>
 						{/if}
@@ -482,7 +523,7 @@
 								>
 									<span class="final-place">{ordinal(entry.place)}</span>
 									<span class="final-name">{entry.playerName}</span>
-									<span class="final-score">{entry.score} {entry.score === 1 ? 'pt' : 'pts'}</span>
+									<span class="final-score">{entry.score} ★</span>
 								</div>
 							{/each}
 						</div>
@@ -495,6 +536,34 @@
 			</div>
 		{/if}
 	</div>
+
+	{#if hostAction}
+		<div class="dialog-backdrop">
+			<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="host-dialog-title">
+				<h3 id="host-dialog-title">{hostAction === 'restart' ? 'Restart the game?' : 'End the room?'}</h3>
+				<p>
+					{hostAction === 'restart'
+						? 'Everyone goes back to the lobby. This game\'s answers and scores are lost.'
+						: 'The game stops for everyone and all phones are disconnected.'}
+				</p>
+				<div class="dialog-buttons">
+					<button class="dialog-cancel" onclick={() => (hostAction = null)} disabled={isResetting || isEnding}>
+						Cancel
+					</button>
+					<button
+						class="dialog-confirm"
+						class:danger={hostAction === 'end'}
+						onclick={confirmHostAction}
+						disabled={isResetting || isEnding}
+					>
+						{hostAction === 'restart'
+							? isResetting ? 'Restarting...' : 'Restart'
+							: isEnding ? 'Ending...' : 'End room'}
+					</button>
+				</div>
+			</div>
+		</div>
+	{/if}
 </main>
 
 <style>
@@ -528,6 +597,128 @@
 		margin: 0;
 	}
 	
+	.header-right {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+	}
+
+	.host-menu-wrap {
+		position: relative;
+	}
+
+	.menu-button {
+		font-size: 1.8rem;
+		line-height: 1;
+		color: #2d1810;
+		background: rgba(255, 255, 255, 0.7);
+		border: none;
+		border-radius: 20px;
+		padding: 1rem 1.25rem;
+		cursor: pointer;
+	}
+
+	.menu-button:hover {
+		background: white;
+	}
+
+	.host-menu {
+		position: absolute;
+		right: 0;
+		top: calc(100% + 0.5rem);
+		z-index: 20;
+		display: flex;
+		flex-direction: column;
+		min-width: 220px;
+		background: white;
+		border-radius: 16px;
+		box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
+		overflow: hidden;
+	}
+
+	.host-menu button {
+		font: 700 1.2rem 'DM Sans', sans-serif;
+		color: #2d1810;
+		background: none;
+		border: none;
+		padding: 1rem 1.25rem;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.host-menu button:hover {
+		background: rgba(255, 107, 107, 0.1);
+	}
+
+	.host-menu button.danger {
+		color: #c62828;
+	}
+
+	.dialog-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 30;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background: rgba(45, 24, 16, 0.45);
+	}
+
+	.dialog {
+		background: white;
+		border-radius: 24px;
+		padding: 2rem 2.5rem;
+		max-width: 520px;
+		text-align: center;
+		box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
+	}
+
+	.dialog h3 {
+		font-family: 'Righteous', cursive;
+		font-size: 2rem;
+		color: #2d1810;
+		margin: 0 0 0.75rem;
+	}
+
+	.dialog p {
+		font-size: 1.2rem;
+		color: #5d3a2e;
+		margin: 0 0 1.5rem;
+	}
+
+	.dialog-buttons {
+		display: flex;
+		gap: 1rem;
+		justify-content: center;
+	}
+
+	.dialog-buttons button {
+		font: 700 1.3rem 'Righteous', cursive;
+		border: none;
+		border-radius: 50px;
+		padding: 0.9rem 2rem;
+		cursor: pointer;
+	}
+
+	.dialog-cancel {
+		background: rgba(45, 24, 16, 0.1);
+		color: #2d1810;
+	}
+
+	.dialog-confirm {
+		background: #4caf50;
+		color: white;
+	}
+
+	.dialog-confirm.danger {
+		background: #c62828;
+	}
+
+	.dialog-buttons button:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
+
 	.room-code {
 		font-size: 2rem;
 		font-weight: 700;
@@ -1082,26 +1273,33 @@
 		font-family: 'Righteous', cursive;
 	}
 
-	.results-layout {
-		display: grid;
-		grid-template-columns: 2fr 1fr;
-		gap: 2rem;
-		width: 100%;
-		max-width: 1300px;
-		text-align: left;
-	}
-
-	.results-answers {
+	.top-answers {
 		display: flex;
 		flex-direction: column;
+		align-items: center;
 		gap: 1.25rem;
+		width: 100%;
+		max-width: 900px;
+	}
+
+	.top-label {
+		margin: 1rem 0 0;
+		font-family: 'Righteous', cursive;
+		font-size: 2rem;
+		color: #2d1810;
+	}
+
+	.top-answers .start-game-button {
+		margin-top: 0.5rem;
 	}
 
 	.result-card {
 		background: white;
 		border: 3px solid rgba(45, 24, 16, 0.1);
 		border-radius: 20px;
-		padding: 1rem 1.75rem;
+		padding: 1.25rem 2rem;
+		width: 100%;
+		box-sizing: border-box;
 		opacity: 0;
 		animation: slideIn 0.4s ease-out forwards;
 	}
@@ -1112,80 +1310,17 @@
 	}
 
 	.result-text {
-		font-size: 1.5rem;
+		font-size: 2.6rem;
 		font-weight: 700;
 		color: #2d1810;
 	}
 
 	.result-meta {
-		display: flex;
-		justify-content: space-between;
 		margin-top: 0.4rem;
-		font-size: 1.15rem;
+		font-size: 1.5rem;
 	}
 
 	.result-author {
 		color: #5d3a2e;
-	}
-
-	.result-votes {
-		font-weight: 700;
-		color: #ff6b6b;
-	}
-
-	.results-side {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		align-self: start;
-	}
-
-	.results-side .start-game-button {
-		margin-top: 1.5rem;
-	}
-
-	.leaderboard {
-		background: white;
-		border-radius: 20px;
-		padding: 1.5rem 2rem;
-		align-self: stretch;
-	}
-
-	.leaderboard h3 {
-		font-family: 'Righteous', cursive;
-		font-size: 1.8rem;
-		color: #2d1810;
-		margin: 0 0 1rem 0;
-	}
-
-	.leaderboard-row {
-		display: flex;
-		align-items: center;
-		gap: 1rem;
-		padding: 0.75rem 0;
-		font-size: 1.4rem;
-		color: #2d1810;
-		border-top: 1px solid rgba(45, 24, 16, 0.08);
-	}
-
-	.leaderboard-place {
-		font-family: 'Righteous', cursive;
-		width: 2.5rem;
-	}
-
-	.leaderboard-name {
-		flex: 1;
-		font-weight: 700;
-	}
-
-	.leaderboard-gain {
-		color: #4caf50;
-		font-weight: 700;
-	}
-
-	.leaderboard-score {
-		font-family: 'Righteous', cursive;
-		min-width: 2rem;
-		text-align: right;
 	}
 </style>

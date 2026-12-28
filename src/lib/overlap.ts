@@ -7,3 +7,6 @@ export function ordinal(n: number): string {
 	if (rem100 >= 11 && rem100 <= 13) return `${n}th`;
 	return `${n}${['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 }
+
+/** Players rate each other answer from 1 to this many stars. */
+export const OVERLAP_MAX_RATING = 3;

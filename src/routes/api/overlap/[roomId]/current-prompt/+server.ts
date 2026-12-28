@@ -67,6 +67,9 @@ export const GET: RequestHandler = async ({ params }) => {
 			console.error('Error counting votes:', votesError);
 		}
 
+		// One row per rating, so count each voter once
+		const votedPlayerIds = [...new Set((votes ?? []).map((v) => v.voter_id))];
+
 		return json({
 			promptId: gameRound.prompts.id,
 			topic1: gameRound.prompts.topic1,
@@ -75,9 +78,9 @@ export const GET: RequestHandler = async ({ params }) => {
 			totalRounds: OVERLAP_TOTAL_ROUNDS,
 			phase: gameRound.phase,
 			submittedCount,
-			votedCount: votes?.length || 0,
+			votedCount: votedPlayerIds.length,
 			submittedPlayerIds: (answers ?? []).map((a) => a.player_id),
-			votedPlayerIds: (votes ?? []).map((v) => v.voter_id)
+			votedPlayerIds
 		});
 	} catch (error) {
 		console.error('Unexpected error:', error);

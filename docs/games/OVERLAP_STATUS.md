@@ -1,6 +1,6 @@
 # Overlap - Development Status
 
-Last updated: 2026-12-09
+Last updated: 2026-12-10
 
 This is the current snapshot. `OVERLAP_GAME_DESIGN.md` is the original design and is partly
 out of date (it still marks built routes as TODO). `docs/RECENT_CHANGES.md` covers the
@@ -17,43 +17,52 @@ leaderboard → Play Again (back to the lobby with the same players).
 | Phone join (name entry, localStorage session) | ✅ Working |
 | Lobby + host "Start Game" button (1+ players) | ✅ Working |
 | Answering phase (submit / resubmit, TV submission count) | ✅ Working |
-| Voting phase (anonymous, no self-votes, one vote each) | ✅ Working |
+| Rating phase (rate every other answer 1-3 stars, anonymous) | ✅ Built 2026-12-10 |
 | Phase auto-advance when everyone has acted | ✅ Fixed 2026-12-09 |
-| Results phase (vote counts, scores, reveal authors) | ✅ Built 2026-12-09 |
+| Results phase (top answer + author only; scores hidden until the end) | ✅ Changed 2026-12-10 |
 | Multiple rounds (no repeat prompts) | ✅ Built 2026-12-09 (3 rounds, host taps Next Round) |
 | Final leaderboard / game status `finished` / Play Again | ✅ Built 2026-12-09 |
+| Host menu on TV: Restart game / End room | ✅ Built 2026-12-10 |
+| Phone Venn diagram (`src/lib/components/OverlapVenn.svelte`) | ✅ Built 2026-12-10 |
 
-## Resume here (2026-12-09)
+## Resume here (2026-12-10)
 
-**Committed** to `main` (not pushed): `bb6222d` deps/Node 24/tunnel hosts, `9d6b430` Garden
-Loop, `4d953df` Overlap fixes + results + rounds + game over + Play Again.
+**Committed** to `main` (not pushed): everything up to `cae6e57` "Overlap UI cleanup"
+(playtested on phone + TV 2026-12-10).
 
-**Uncommitted: two rounds of UI/UX cleanup**, waiting for a phone + TV playtest. If it looks
-good, commit as one "Overlap UI cleanup" commit. Files: `src/lib/overlap.ts`,
-`api/overlap/[roomId]/current-prompt/+server.ts`, and the four Overlap pages
-(`overlap/+page.svelte`, `[roomId]/+page.svelte`, `join/+page.svelte`, `play/+page.svelte`).
+**Uncommitted: playtest follow-ups**, tested with a scripted 3-player, 3-round game. The user
+reviewed them on 2026-12-10 ("that was improved") and paused there. **Next session:** confirm
+they are happy, then commit as one "Overlap: star ratings, hidden scores, host menu, phone
+Venn" commit (include the new files: `src/lib/components/`, `api/overlap/[roomId]/end/`,
+`supabase-migration-ratings.sql`). Then the optional follow-ups below, then code cleanup
+(step 5).
 
-What the cleanup changed:
-- **TV lobby:** removed the fixed bottom banner that overlapped the panels and Start Game;
-  status line now sits under the player grid.
-- **TV header:** shows "Round X of 3 · Answering/Voting/Results" (or "Final Scores") between
-  the logo and room code; the full-width round bar is gone.
-- **Venn diagram:** circles now actually overlap (shaded middle with the "?").
-- **Who's done:** TV avatars turn into a green ✓ when a player has answered / voted, plus a
-  "Votes: x/y" count. `current-prompt` now returns `submittedPlayerIds` and `votedPlayerIds`
-  (IDs only).
-- **Fits a 16:9 screen:** tighter spacing; voting answers in a 2x2 grid; results put Next
-  Round / Final Scores under the scoreboard. Background gradient is `fixed` on all Overlap
-  pages (no flat band at the bottom when scrolling).
-- **Scores:** `ordinal()` helper in `src/lib/overlap.ts` ("1st", "2nd"); "1 pt" / "3 pts";
-  every answer tied for most votes gets the gold border.
-- **Phone:** topics side by side; removed the 400px inner scroll on the vote list (it hid
-  answers below the first); "Your own answer isn't shown." note; darker, centred hint text;
-  phone refreshes right after answering / voting.
-- Removed the unused `.playing-state` CSS (check now has 0 warnings).
+- **Phone Venn diagram:** the topic boxes with "∩" are now two overlapping circles
+  (`OverlapVenn.svelte`; `compact` prop on the rating screen).
+- **Host menu (☰ next to the room code on the TV):**
+  - *Restart game* (while playing or finished) - confirm dialog, then
+    `POST .../play-again`, which now works mid-game. It sets the game back to the lobby
+    *first*, then deletes votes/answers/rounds, so late submissions are rejected.
+  - *End room* - confirm dialog, then `POST .../end` deletes the `games` row (children
+    cascade). The TV goes to `/overlap`; phones get 404 from `/state`, show "Game ended" and
+    clear `eiko-player-id` / `eiko-room-code` from localStorage.
+- **Star ratings instead of one vote:** each player rates every *other* answer 1-3 stars
+  (`OVERLAP_MAX_RATING` in `src/lib/overlap.ts`); own answer is shown greyed out. `POST .../vote`
+  takes `{ playerId, ratings: [{ answerId, rating }] }` and checks every other answer is rated
+  exactly once. `votes` is now one row per (voter, answer) with a `rating` column - schema change
+  in `supabase-migration-ratings.sql` (**already run in Supabase on 2026-12-10**) and
+  `supabase-schema.sql`. `current-prompt` and `advance-phase` count distinct voters.
+- **Scores hidden until the end:** `GET .../results` returns `topAnswers` (all tied for most
+  stars, with authors) and `leaderboard: null` until `status = 'finished'`; then
+  `final: true` and the leaderboard (score = total stars received). TV + phone show only the
+  top answer between rounds.
 
-**Playtest checklist:** lobby status line; ✓ avatars on TV while answering and voting;
-4 players fit on the TV results screen; phone shows all other answers when voting.
+Not changed (possible follow-ups): the TV rating / results screens still show topics as pills
+with "∩", not the Venn; TV final screen with 3-4 players is tight at 1600x900.
+
+**Playtest checklist:** phone Venn on answer + rating screens; stars on a real phone; own answer
+greyed out; Restart mid-round (phones return to lobby); End room (phones show "Game ended");
+no scores until Final Scores; tied top answers.
 
 **Test data in Supabase** from scripted runs (safe to delete): rooms `YK4G`, `SLZR`, `UL5M`,
 `QZEF`, `C3ZC`, `U37R`, `L6ZB`.

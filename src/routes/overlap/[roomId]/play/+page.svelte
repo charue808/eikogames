@@ -2,7 +2,8 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ordinal } from '$lib/overlap';
+	import { ordinal, OVERLAP_MAX_RATING } from '$lib/overlap';
+	import OverlapVenn from '$lib/components/OverlapVenn.svelte';
 
 	let roomCode = page.params.roomId;
 	let playerId = '';
@@ -16,10 +17,13 @@
 	let isSubmitting = false;
 	let submitError = '';
 	let votingAnswers: any[] = [];
+	/** Stars given so far, by answer ID */
+	let ratings: Record<string, number> = {};
 	let hasVoted = false;
 	let isVoting = false;
 	let voteError = '';
 	let results: any = null;
+	let roomEnded = false;
 
 	onMount(() => {
 		playerId = localStorage.getItem('eiko-player-id') || '';
@@ -44,6 +48,11 @@
 	async function pollGameState() {
 		try {
 			const response = await fetch(`/api/overlap/${roomCode}/state?playerId=${playerId}`);
+			// The host ended the room (or this player is no longer in it)
+			if (response.status === 404) {
+				endSession();
+				return;
+			}
 			if (response.ok) {
 				const data = await response.json();
 				gameStatus = data.status;
@@ -55,7 +64,7 @@
 				}
 
 				// Game over - make sure the final scores are loaded
-				if (gameStatus === 'finished' && !results) {
+				if (gameStatus === 'finished' && !results?.final) {
 					await fetchResults();
 				}
 
@@ -72,6 +81,7 @@
 							submitError = '';
 							hasVoted = false;
 							votingAnswers = [];
+							ratings = {};
 							voteError = '';
 						}
 
@@ -156,8 +166,6 @@
 				const data = await response.json();
 				votingAnswers = data.answers;
 				hasVoted = data.hasVoted;
-				console.log('Fetched voting answers:', data);
-				console.log('Number of votable answers:', votingAnswers.length);
 			} else {
 				console.error('Failed to fetch voting answers:', await response.text());
 			}
@@ -166,8 +174,8 @@
 		}
 	}
 
-	async function submitVote(answerId: string) {
-		if (isVoting) return;
+	async function submitRatings() {
+		if (isVoting || !allRated) return;
 
 		isVoting = true;
 		voteError = '';
@@ -180,7 +188,7 @@
 				},
 				body: JSON.stringify({
 					playerId,
-					answerId
+					ratings: answersToRate.map((a) => ({ answerId: a.id, rating: ratings[a.id] }))
 				})
 			});
 
@@ -189,7 +197,7 @@
 				pollGameState();
 			} else {
 				const error = await response.json();
-				voteError = error.error || 'Failed to submit vote';
+				voteError = error.error || 'Failed to submit ratings';
 			}
 		} catch (error) {
 			console.error('Error submitting vote:', error);
@@ -199,12 +207,21 @@
 		}
 	}
 
+	function endSession() {
+		roomEnded = true;
+		clearInterval(pollInterval);
+		localStorage.removeItem('eiko-player-id');
+		localStorage.removeItem('eiko-room-code');
+		resetGameState();
+	}
+
 	function resetGameState() {
 		currentPrompt = null;
 		answerText = '';
 		hasSubmitted = false;
 		submitError = '';
 		votingAnswers = [];
+		ratings = {};
 		hasVoted = false;
 		voteError = '';
 		results = null;
@@ -223,9 +240,12 @@
 		}
 	}
 
-	$: myAnswer = results?.answers.find((a: any) => a.playerId === playerId);
-	$: myStanding = results?.leaderboard.find((e: any) => e.playerId === playerId);
-	$: winners = results?.leaderboard.filter((e: any) => e.place === 1) ?? [];
+	$: answersToRate = votingAnswers.filter((a) => !a.isMine);
+	$: allRated = answersToRate.length > 0 && answersToRate.every((a) => ratings[a.id]);
+	$: iWonRound = results?.topAnswers.some((a: any) => a.playerId === playerId);
+	$: myStanding = results?.leaderboard?.find((e: any) => e.playerId === playerId);
+	$: winners = results?.leaderboard?.filter((e: any) => e.place === 1) ?? [];
+	const stars = (n: number) => `${n} ${n === 1 ? 'star' : 'stars'}`;
 
 	async function checkPhaseTransition() {
 		if (!currentPrompt) return;
@@ -270,7 +290,13 @@
 					<span>{playerName}</span>
 				</div>
 			</div>
-			{#if gameStatus === 'lobby'}
+			{#if roomEnded}
+				<div class="waiting-state">
+					<h2>Game ended</h2>
+					<p>The host ended this game.</p>
+					<p class="hint">To play again, scan the QR code on the TV.</p>
+				</div>
+			{:else if gameStatus === 'lobby'}
 				<div class="waiting-state">
 					<div class="spinner"></div>
 					<h2>Waiting for players...</h2>
@@ -284,11 +310,7 @@
 						<div class="prompt-display">
 							<h2>Round {currentPrompt.roundNumber} of {currentPrompt.totalRounds}</h2>
 							<p class="instruction">What belongs in both?</p>
-							<div class="topics">
-								<div class="topic topic-1">{currentPrompt.topic1}</div>
-								<div class="overlap-icon">∩</div>
-								<div class="topic topic-2">{currentPrompt.topic2}</div>
-							</div>
+							<OverlapVenn topic1={currentPrompt.topic1} topic2={currentPrompt.topic2} />
 						</div>
 
 						{#if !hasSubmitted}
@@ -331,42 +353,53 @@
 
 						<div class="prompt-display">
 							<h2>Round {currentPrompt.roundNumber} of {currentPrompt.totalRounds}</h2>
-							<p class="instruction">Vote for the best answer!</p>
-							<div class="topics">
-								<div class="topic topic-1">{currentPrompt.topic1}</div>
-								<div class="overlap-icon">∩</div>
-								<div class="topic topic-2">{currentPrompt.topic2}</div>
-							</div>
+							<p class="instruction">Rate the answers!</p>
+							<OverlapVenn topic1={currentPrompt.topic1} topic2={currentPrompt.topic2} compact />
 						</div>
 
-						{#if votingAnswers.length === 0}
+						{#if answersToRate.length === 0}
 							<div class="no-answers">
-								<p>No answers to vote on!</p>
+								<p>No answers to rate!</p>
 								<p class="hint">Waiting for results...</p>
 							</div>
 						{:else if !hasVoted}
 							<div class="voting-section">
-								<p class="vote-instruction">Tap an answer to vote:</p>
+								<p class="vote-instruction">Give each answer 1 to {OVERLAP_MAX_RATING} stars</p>
 								<div class="answers-list">
-									{#each votingAnswers as answer}
-										<button
-											class="answer-card"
-											on:click={() => submitVote(answer.id)}
-											disabled={isVoting}
-										>
+									{#each votingAnswers as answer (answer.id)}
+										<div class="answer-card" class:mine={answer.isMine}>
 											<div class="answer-text">{answer.answerText}</div>
-										</button>
+											{#if answer.isMine}
+												<div class="mine-label">Your answer</div>
+											{:else}
+												<div class="star-row" role="radiogroup" aria-label="Rate {answer.answerText}">
+													{#each Array.from({ length: OVERLAP_MAX_RATING }, (_, i) => i + 1) as n}
+														<button
+															class="star"
+															class:on={(ratings[answer.id] ?? 0) >= n}
+															role="radio"
+															aria-checked={ratings[answer.id] === n}
+															aria-label={stars(n)}
+															on:click={() => (ratings = { ...ratings, [answer.id]: n })}
+															disabled={isVoting}
+														>★</button>
+													{/each}
+												</div>
+											{/if}
+										</div>
 									{/each}
 								</div>
+								<button class="submit-btn" on:click={submitRatings} disabled={!allRated || isVoting}>
+									{isVoting ? 'Submitting...' : allRated ? 'Submit Ratings' : 'Rate every answer'}
+								</button>
 								{#if voteError}
 									<p class="error">{voteError}</p>
 								{/if}
-								<p class="hint">Your own answer isn't shown.</p>
 							</div>
 						{:else}
 							<div class="voted-state">
 								<div class="checkmark">✓</div>
-								<h3>Vote Submitted!</h3>
+								<h3>Ratings Submitted!</h3>
 								<p class="hint">Waiting for other players...</p>
 							</div>
 						{/if}
@@ -380,34 +413,21 @@
 						{#if !results}
 							<p class="hint">Counting votes...</p>
 						{:else}
-							{#if myAnswer}
-								<div class="my-result">
-									<p class="my-result-label">Your answer</p>
-									<p class="my-result-text">{myAnswer.answerText}</p>
-									<p class="my-result-votes">
-										+{myAnswer.voteCount} {myAnswer.voteCount === 1 ? 'point' : 'points'}
-									</p>
-								</div>
-							{/if}
-
-							{#if myStanding}
-								<p class="my-standing">
-									You're in {ordinal(myStanding.place)} place with {myStanding.score}
-									{myStanding.score === 1 ? 'point' : 'points'}
+							<div class="my-result">
+								<p class="my-result-label">
+									{results.topAnswers.length > 1 ? 'Top answers (tie)' : 'Top answer'}
 								</p>
-							{/if}
-
-							<div class="results-list">
-								{#each results.answers as answer (answer.answerId)}
-									<div class="results-row" class:mine={answer.playerId === playerId}>
-										<div>
-											<div class="results-row-text">{answer.answerText}</div>
-											<div class="results-row-author">{answer.playerName}</div>
-										</div>
-										<div class="results-row-votes">{answer.voteCount}</div>
-									</div>
+								{#each results.topAnswers as top (top.answerId)}
+									<p class="my-result-text">{top.answerText}</p>
+									<p class="top-author">by {top.playerId === playerId ? 'you!' : top.playerName}</p>
 								{/each}
 							</div>
+
+							{#if iWonRound}
+								<p class="my-standing">Nice one! 🎉</p>
+							{/if}
+
+							<p class="hint">Scores are revealed at the end of the game.</p>
 
 							<p class="hint">
 								{currentPrompt.roundNumber < currentPrompt.totalRounds
@@ -423,7 +443,7 @@
 						<h2>Game Over!</h2>
 					</div>
 
-					{#if !results}
+					{#if !results?.final}
 						<p class="hint">Adding up the scores...</p>
 					{:else}
 						{#if myStanding}
@@ -434,9 +454,7 @@
 										: 'You finished'}
 								</p>
 								<p class="final-place-big">{ordinal(myStanding.place)}</p>
-								<p class="my-result-votes">
-									{myStanding.score} {myStanding.score === 1 ? 'point' : 'points'}
-								</p>
+								<p class="my-result-votes">{stars(myStanding.score)}</p>
 							</div>
 						{/if}
 
@@ -444,7 +462,7 @@
 							{#each results.leaderboard as entry (entry.playerId)}
 								<div class="results-row" class:mine={entry.playerId === playerId}>
 									<div class="results-row-text">{ordinal(entry.place)} &nbsp;{entry.playerName}</div>
-									<div class="results-row-votes">{entry.score}</div>
+									<div class="results-row-votes">{entry.score} ★</div>
 								</div>
 							{/each}
 						</div>
@@ -614,37 +632,6 @@
 		color: #5d3a2e;
 		margin: 0.25rem 0 0.75rem 0;
 		font-weight: 500;
-	}
-
-	.topics {
-		display: flex;
-		gap: 0.5rem;
-		align-items: stretch;
-	}
-
-	.topic {
-		flex: 1;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		background: rgba(255, 107, 107, 0.15);
-		padding: 0.6rem 0.75rem;
-		border-radius: 15px;
-		font-size: 0.95rem;
-		font-weight: 600;
-		color: #2d1810;
-		text-align: center;
-	}
-
-	.topic-2 {
-		background: rgba(76, 175, 255, 0.15);
-	}
-
-	.overlap-icon {
-		align-self: center;
-		font-size: 1.4rem;
-		color: #2d1810;
-		font-weight: 700;
 	}
 
 	.answer-input-section {
@@ -823,26 +810,53 @@
 		background: white;
 		border: 2px solid rgba(45, 24, 16, 0.1);
 		border-radius: 15px;
-		padding: 1.1rem 1.25rem;
-		cursor: pointer;
-		transition: all 0.2s ease;
+		padding: 1rem 1.1rem;
 		text-align: left;
-		width: 100%;
 	}
 
-	.answer-card:hover:not(:disabled) {
-		border-color: #ff6b6b;
-		transform: translateY(-2px);
-		box-shadow: 0 4px 15px rgba(255, 107, 107, 0.2);
+	.answer-card.mine {
+		background: rgba(45, 24, 16, 0.05);
+		border-style: dashed;
 	}
 
-	.answer-card:active:not(:disabled) {
-		transform: translateY(0);
+	.answer-card.mine .answer-text {
+		color: #7a5a4e;
 	}
 
-	.answer-card:disabled {
-		opacity: 0.6;
-		cursor: not-allowed;
+	.mine-label {
+		margin-top: 0.4rem;
+		font-size: 0.9rem;
+		color: #7a5a4e;
+	}
+
+	.star-row {
+		display: flex;
+		gap: 0.5rem;
+		margin-top: 0.6rem;
+	}
+
+	.star {
+		flex: 1;
+		font-size: 1.8rem;
+		line-height: 1;
+		padding: 0.5rem 0;
+		color: rgba(45, 24, 16, 0.2);
+		background: rgba(45, 24, 16, 0.05);
+		border: none;
+		border-radius: 12px;
+		cursor: pointer;
+		transition: color 0.15s ease, background 0.15s ease;
+	}
+
+	.star.on {
+		color: #ffb300;
+		background: rgba(255, 179, 0, 0.15);
+	}
+
+	.top-author {
+		margin: 0 0 0.5rem;
+		font-weight: 600;
+		color: #5d3a2e;
 	}
 
 	.answer-text {
@@ -953,11 +967,6 @@
 	.results-row-text {
 		font-weight: 700;
 		color: #2d1810;
-	}
-
-	.results-row-author {
-		font-size: 0.9rem;
-		color: #5d3a2e;
 	}
 
 	.results-row-votes {

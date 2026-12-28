@@ -82,8 +82,10 @@ CREATE TABLE IF NOT EXISTS votes (
     round_number INTEGER NOT NULL,
     voter_id UUID NOT NULL REFERENCES players(id) ON DELETE CASCADE,
     voted_for_answer_id UUID NOT NULL REFERENCES answers(id) ON DELETE CASCADE,
+    rating INTEGER NOT NULL DEFAULT 1 CHECK (rating BETWEEN 1 AND 3),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    UNIQUE(game_id, round_number, voter_id)
+    -- One rating per voter per answer (each player rates every other answer)
+    CONSTRAINT votes_voter_answer_key UNIQUE (voter_id, voted_for_answer_id)
 );
 
 CREATE INDEX IF NOT EXISTS votes_game_id_round_idx ON votes(game_id, round_number);
